@@ -131,6 +131,81 @@ describe('analyze', () => {
     expect(result.usage).toBeUndefined();
   });
 
+  it('keeps the chunk when the first call throws and the retry succeeds', async () => {
+    const quote = '平台可随时修改本协议且您继续使用即视为同意';
+    const seen: { system: string; user: string }[] = [];
+    const llm: LlmCall = async ({ system, user }) => {
+      seen.push({ system, user });
+      if (user.includes('共享给第三方')) {
+        return {
+          json: {
+            findings: [{
+              class: 'data_sharing',
+              verdict: 'present',
+              quote: realQuote,
+              explain: '把个人信息交给第三方',
+            }],
+          },
+          usage: { promptTokens: 10, completionTokens: 4 },
+        };
+      }
+      const attempts = seen.filter((call) => call.user === user).length;
+      if (attempts === 1) throw new Error('transient');
+      return {
+        json: {
+          findings: [{
+            class: 'unilateral_change',
+            verdict: 'present',
+            quote,
+            explain: '继续使用即视为同意',
+          }],
+        },
+        usage: { promptTokens: 8, completionTokens: 3 },
+      };
+    };
+
+    const result = await analyze(doc, { llm });
+    const retry = seen.filter((call) => call.user.includes('随时修改'));
+    expect(retry).toHaveLength(2);
+    expect(retry[0]).toEqual(retry[1]);
+    expect(retry[0].system).toBe(SYSTEM_PROMPT);
+
+    const changed = result.findings.find((finding) => finding.class === 'unilateral_change');
+    expect(changed).toMatchObject({ verdict: 'present', quote });
+    expect(result.usage).toEqual({ promptTokens: 18, completionTokens: 7 });
+  });
+
+  it('skips a chunk after both attempts throw', async () => {
+    const seen: string[] = [];
+    const llm: LlmCall = async ({ user }) => {
+      seen.push(user);
+      if (user.includes('共享给第三方')) {
+        return {
+          json: {
+            findings: [{
+              class: 'data_sharing',
+              verdict: 'present',
+              quote: realQuote,
+              explain: '把个人信息交给第三方',
+            }],
+          },
+          usage: { promptTokens: 10, completionTokens: 4 },
+        };
+      }
+      throw new Error('still down');
+    };
+
+    const result = await analyze(doc, { llm });
+    const failed = seen.filter((user) => user.includes('随时修改'));
+    expect(failed).toHaveLength(2);
+    expect(failed[0]).toBe(failed[1]);
+    expect(result.findings.filter((finding) => finding.verdict === 'present')).toHaveLength(1);
+    expect(result.findings.find((finding) => finding.class === 'unilateral_change')).toMatchObject({
+      verdict: 'not_mentioned',
+    });
+    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 4 });
+  });
+
   it('runs at most three chunk calls at once', async () => {
     const lines = ['一', '二', '三', '四'].map(
       (n, index) => `第${n}条 这是第${index + 1}块的正文，用来占住一个请求。`,

@@ -39,7 +39,8 @@ type ChunkOutcome = ChunkHit | ChunkMiss;
 
 /**
  * 规范化后切块，最多 3 路调用注入的 llm。
- * 单块失败则跳过；全部失败才抛错。quote 校验失败的条目丢掉。
+ * 单块 llm 抛错再试 1 次（同参数），两次都失败则跳过；全部失败才抛错。
+ * quote 校验失败的条目丢掉。
  */
 export async function analyze(doc: RawDoc, deps: AnalyzeDeps): Promise<Result> {
   const normalized = normalizeText(doc.text);
@@ -82,15 +83,20 @@ async function runChunk(
   normalized: string,
   docId: string,
 ): Promise<ChunkOutcome> {
-  try {
-    const { json, usage } = await llm({ system: SYSTEM_PROMPT, user: buildUserPrompt(text) });
-    const findings = validateFindingsPayload(json)
-      .map((finding) => verifyFinding({ ...finding, docId }, normalized))
-      .filter((finding): finding is Finding => finding !== null);
-    return usage ? { ok: true, findings, usage } : { ok: true, findings };
-  } catch (error) {
-    return { ok: false, error };
+  const args = { system: SYSTEM_PROMPT, user: buildUserPrompt(text) };
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { json, usage } = await llm(args);
+      const findings = validateFindingsPayload(json)
+        .map((finding) => verifyFinding({ ...finding, docId }, normalized))
+        .filter((finding): finding is Finding => finding !== null);
+      return usage ? { ok: true, findings, usage } : { ok: true, findings };
+    } catch (error) {
+      lastError = error;
+    }
   }
+  return { ok: false, error: lastError };
 }
 
 /** 成功块都带 usage 才累加；任一块没带则整段省略。失败块不计入。 */
