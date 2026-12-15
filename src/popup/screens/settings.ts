@@ -1,0 +1,29 @@
+import { CLASS_ORDER, TAXONOMY } from '../../core/taxonomy';
+import type { Settings } from '../../storage/settings';
+import { byokFields, escapeHtml } from '../format';
+
+export function settingsHtml(settings: Settings): string {
+  const focus = new Set(settings.focus);
+  const chips = CLASS_ORDER.map((cls) => {
+    const on = focus.has(cls) ? ' on' : '';
+    return `<button class="chip${on}" type="button" data-action="chip" data-cls="${cls}">${escapeHtml(TAXONOMY[cls].zh)}</button>`;
+  }).join('');
+  const pillOn = settings.autoPill ? ' on' : '';
+  const pressed = settings.autoPill ? 'true' : 'false';
+
+  return `<div class="sect">我在意的</div>
+<div class="chips">${chips}</div>
+<p class="empty-note">关注的类会在摘要里标「已关注」，仍显示全部要点。</p>
+<div class="sect">触发</div>
+<div class="set-row"><span>只在注册 / 登录页出现<span class="set-sub">其他页面不自动出 pill</span></span><button class="switch${pillOn}" type="button" data-action="switch" data-key="autoPill" aria-pressed="${pressed}" aria-label="只在注册页出现"></button></div>
+<div class="sect">自带 API key</div>
+${byokFields(settings)}
+<div class="row">
+  <button class="btn line" type="button" data-action="test-key">测试连接</button>
+  <button class="btn primary" type="button" data-action="save-settings">保存</button>
+</div>
+<div class="set-row is-muted" aria-disabled="true"><span>官方额度<span class="v2">v2</span><span class="set-sub">还没开放</span></span></div>
+<div class="sect">数据</div>
+<div class="set-row"><span>清理本地档案<span class="set-sub">删掉这台电脑上的解析记录</span></span><button class="mini-btn" type="button" data-action="clear-history">清理本地档案</button></div>
+<p class="empty-note">v0.1.0 · 非法律意见 · 不记录浏览历史</p>`;
+}
