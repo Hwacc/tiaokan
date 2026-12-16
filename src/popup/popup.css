@@ -509,7 +509,13 @@ mark { background: var(--hi); color: inherit; padding: 0 2px; border-radius: 2px
 .ob { padding: 4px 2px; }
 .ob h2 { font-size: 17px; margin: 0 0 4px; font-weight: 650; }
 .ob p { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 0 0 6px; }
-.ob .btn.ghost { margin: 0 0 6px; padding-left: 0; }
+.ob .btn.ghost {
+  margin: 0 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
 
 .opt {
   border: 1px solid var(--line);
@@ -540,3 +546,72 @@ mark { background: var(--hi); color: inherit; padding: 0 2px; border-radius: 2px
 .status.bad { color: var(--red); }
 
 .gate-note { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 12px; }
+
+/* 欢迎页：在独立标签页打开（安装后自动弹出），不受 popup 375×600 限制 */
+html.welcome-mode,
+html.welcome-mode body {
+  width: auto;
+  height: auto;
+  min-height: 100%;
+  overflow: auto;
+}
+
+html.welcome-mode .popup {
+  width: 100%;
+  height: auto;
+  min-height: 100vh;
+  overflow: visible;
+}
+
+html.welcome-mode .p-head,
+html.welcome-mode .p-nav,
+html.welcome-mode .p-foot { display: none; }
+
+html.welcome-mode .p-body {
+  padding: 40px 16px 56px;
+  align-items: center;
+  overflow: visible;
+}
+
+.welcome {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.w-head { display: flex; align-items: flex-start; gap: 12px; }
+.w-head .mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.w-head h1 { font-size: 22px; margin: 0 0 4px; font-weight: 700; letter-spacing: -0.01em; }
+.w-head p { font-size: 13px; color: var(--muted); margin: 0; line-height: 1.6; }
+
+.w-card {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+.w-card h2 { font-size: 14px; margin: 0 0 8px; font-weight: 650; }
+.w-card p { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 8px; }
+.w-card p:last-child { margin-bottom: 0; }
+.w-card ul { margin: 0 0 8px; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.w-card .status { margin: 0; }
+.w-safe { color: var(--ink); font-weight: 500; }
+.w-optional { font-size: 11px; font-weight: 400; color: var(--dim); margin-left: 8px; }
+.w-actions { display: flex; justify-content: flex-end; }
+.w-actions .btn { min-width: 140px; padding: 10px 20px; font-size: 13px; }
+
+.perm-ok { font-size: 12px; color: var(--green); font-weight: 600; flex: none; }

@@ -116,7 +116,9 @@ const FACTS_JS = `(() => {
   const hasEmailOrPhone = inputs.some((i) => {
     if (i.type === 'hidden' || !vis(i)) return false;
     if (i.type === 'email') return true;
-    return EMAIL_OR_PHONE.test(i.type + ' ' + i.name + ' ' + i.id + ' ' + (i.placeholder || ''));
+    const labels = i.labels ? Array.from(i.labels, (l) => l.textContent || '') : [];
+    return EMAIL_OR_PHONE.test([i.type, i.name, i.id, i.placeholder || '',
+      i.getAttribute('aria-label') || '', i.autocomplete || '', ...labels].join(' '));
   });
   const near = (box) => {
     const p = [];

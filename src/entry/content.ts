@@ -63,7 +63,13 @@ function hasEmailOrPhone(): boolean {
     if (!(node instanceof HTMLInputElement)) continue;
     if (node.type === 'hidden' || !isVisible(node)) continue;
     if (node.type === 'email') return true;
-    const blob = `${node.type} ${node.name} ${node.id} ${node.placeholder}`;
+    // 现代登录页常把字段语义放在 aria-label / label / autocomplete 里（如 Google 的
+    // input[type=text][name=identifier][aria-label=邮箱或电话号码]），不能只看 placeholder。
+    const labels = node.labels ? Array.from(node.labels, (label) => label.textContent ?? '') : [];
+    const blob = [
+      node.type, node.name, node.id, node.placeholder,
+      node.getAttribute('aria-label') ?? '', node.autocomplete, ...labels,
+    ].join(' ');
     if (EMAIL_OR_PHONE.test(blob)) return true;
   }
   return false;

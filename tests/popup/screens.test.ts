@@ -7,9 +7,11 @@ import { demoPayload, demoResult } from '../../src/popup/demo';
 import { DEFAULT_SETTINGS } from '../../src/storage/settings';
 import { checkHtml } from '../../src/popup/screens/check';
 import { detailHtml } from '../../src/popup/screens/detail';
+import { noKeyHtml } from '../../src/popup/screens/nokey';
 import { onboardHtml } from '../../src/popup/screens/onboard';
 import { settingsHtml } from '../../src/popup/screens/settings';
 import { summaryHtml } from '../../src/popup/screens/summary';
+import { welcomeHtml } from '../../src/popup/screens/welcome';
 
 describe('popup screens', () => {
   it('renders the summary headline, five findings, the folded count, and focus tags', () => {
@@ -100,6 +102,40 @@ describe('popup screens', () => {
     }
     expect(settings.textContent).toContain('v0.1.0 · 非法律意见 · 不记录浏览历史');
     expect(settings.querySelector('.chip.on')?.textContent).toBe(TAXONOMY.ai_training.zh);
+  });
+
+  it('explains the all-sites permission on the welcome page and reflects grant state', () => {
+    const pending = mount(welcomeHtml(DEFAULT_SETTINGS, false));
+    expect(pending.textContent).toContain('欢迎使用条看');
+    expect(pending.textContent).toContain('读取和更改您在所有网站上的所有数据');
+    expect(pending.textContent).toContain('不记录浏览历史');
+    expect(pending.querySelector('[data-action="welcome-start"]')?.textContent).toContain('授权并开启');
+    expect(pending.querySelector('[data-action="welcome-start"]')?.textContent).not.toContain('保存设置');
+
+    const granted = mount(welcomeHtml(DEFAULT_SETTINGS, true));
+    expect(granted.textContent).toContain('已授权');
+    expect(granted.querySelector('[data-action="welcome-start"]')?.textContent).toContain('保存设置');
+  });
+
+  it('offers onboarding and history from the no-key screen, with picker hint only when agreements exist', () => {
+    const withAgreements = mount(noKeyHtml(true));
+    expect(withAgreements.textContent).toContain('还没有 API key');
+    expect(withAgreements.textContent).toContain('切换协议查看已缓存的报告');
+    expect(withAgreements.querySelector('[data-action="open-onboard"]')?.textContent).toBe('填写 API key');
+    expect(withAgreements.querySelector('[data-action="history-list"]')).not.toBeNull();
+
+    const withoutAgreements = mount(noKeyHtml(false));
+    expect(withoutAgreements.textContent).not.toContain('切换协议');
+    expect(withoutAgreements.textContent).toContain('我签过的');
+  });
+
+  it('shows site-access status with a grant button on settings', () => {
+    const pending = mount(settingsHtml(DEFAULT_SETTINGS, false));
+    expect(pending.querySelector('[data-action="grant-permission"]')?.textContent).toBe('去授权');
+
+    const granted = mount(settingsHtml(DEFAULT_SETTINGS, true));
+    expect(granted.querySelector('[data-action="grant-permission"]')).toBeNull();
+    expect(granted.querySelector('.perm-ok')?.textContent).toContain('已授权');
   });
 });
 

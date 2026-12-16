@@ -1,5 +1,5 @@
 import { pickLegalLinks } from '../adapters/legalLinks';
-import { injectIntoOpenTabs, syncContentScript } from '../adapters/permissions';
+import { hasHostPermission, injectIntoOpenTabs, syncContentScript } from '../adapters/permissions';
 import { renderDocInTab } from '../adapters/renderDoc';
 import {
   analyzeLinks,
@@ -31,7 +31,7 @@ type AnalyzeResponse =
 type PageAnalysisResponse = AnalyzeResponse | { ok: true; payload: unknown; cached: true };
 const pendingAnalyses = new Map<string, Promise<PageAnalysisResponse>>();
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create(
     { id: MENU_ID, contexts: ['page'], title: '用条看读这页' },
     () => {
@@ -39,18 +39,22 @@ chrome.runtime.onInstalled.addListener(() => {
     },
   );
   keepScripts();
+  if (details.reason === 'install') void openWelcome();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   keepScripts();
+  void syncPermissionBadge();
 });
 
 chrome.permissions.onAdded.addListener(() => {
   keepScripts();
+  void syncPermissionBadge();
 });
 
 chrome.permissions.onRemoved.addListener(() => {
   keepScripts();
+  void syncPermissionBadge();
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -75,6 +79,33 @@ function keepScripts(): void {
   })().catch((error: unknown) => {
     console.warn('[tiaokan]', error);
   });
+}
+
+/** 首次安装：未授权时自动打开欢迎页（说明权限用途 + 填 key + 一键授权），并在工具栏挂角标。 */
+async function openWelcome(): Promise<void> {
+  await syncPermissionBadge();
+  if (await hasHostPermission()) return;
+  try {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('popup/index.html?welcome=1') });
+  } catch (error) {
+    console.warn('[tiaokan]', error);
+  }
+}
+
+/** 未授权时全局角标提醒；授权后清掉全局角标（单标签的协议角标仍由 content script 管）。 */
+async function syncPermissionBadge(): Promise<void> {
+  try {
+    if (await hasHostPermission()) {
+      await chrome.action.setBadgeText({ text: '' });
+      await chrome.action.setTitle({ title: '条看' });
+      return;
+    }
+    await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
+    await chrome.action.setBadgeText({ text: '1' });
+    await chrome.action.setTitle({ title: '条看 · 点开完成设置' });
+  } catch (error) {
+    console.warn('[tiaokan]', error);
+  }
 }
 
 /**

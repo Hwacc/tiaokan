@@ -14,9 +14,11 @@ import { detailHtml } from './screens/detail';
 import { emptyHtml } from './screens/empty';
 import { historyHtml } from './screens/history';
 import { loadingHtml } from './screens/loading';
+import { noKeyHtml } from './screens/nokey';
 import { onboardHtml } from './screens/onboard';
 import { settingsHtml } from './screens/settings';
 import { summaryHtml } from './screens/summary';
+import { welcomeHtml } from './screens/welcome';
 
 const HOST_ORIGIN = '*://*/*';
 const CLASS_SET = new Set<string>(CLASS_ORDER);
@@ -31,7 +33,9 @@ type Screen =
   | 'onboard'
   | 'history'
   | 'settings'
-  | 'gate';
+  | 'gate'
+  | 'welcome'
+  | 'nokey';
 
 interface View {
   screen: Screen;
@@ -50,6 +54,8 @@ interface View {
   error: string;
   notice: string;
   home: Screen;
+  hostGranted: boolean;
+  onboardSkipped: boolean;
 }
 
 const state: View = {
@@ -69,6 +75,8 @@ const state: View = {
   error: '',
   notice: '',
   home: 'gate',
+  hostGranted: false,
+  onboardSkipped: false,
 };
 
 let analyzeToken = 0;
@@ -82,6 +90,10 @@ let scanDiagnosticCount = 0;
 
 function isDemo(): boolean {
   return new URLSearchParams(location.search).get('demo') === '1';
+}
+
+function isWelcome(): boolean {
+  return new URLSearchParams(location.search).get('welcome') === '1';
 }
 
 function extensionReady(): boolean {
@@ -110,8 +122,27 @@ function boot(): void {
     void handle(actionEl.dataset.action ?? '', actionEl);
   });
 
+  if (extensionReady() && chrome.permissions?.onAdded && chrome.permissions?.onRemoved) {
+    chrome.permissions.onAdded.addListener(() => void refreshPermission());
+    chrome.permissions.onRemoved.addListener(() => void refreshPermission());
+  }
+
+  if (isWelcome()) {
+    document.documentElement.classList.add('welcome-mode');
+    if (isDemo()) {
+      state.settings = { ...DEFAULT_SETTINGS };
+      state.screen = 'welcome';
+      state.home = 'welcome';
+      render();
+      return;
+    }
+    void openWelcome();
+    return;
+  }
+
   if (isDemo()) {
     const screen = demoScreen();
+    if (screen === 'welcome') document.documentElement.classList.add('welcome-mode');
     state.settings = { ...DEFAULT_SETTINGS, focus: ['unilateral_change'] };
     state.payload = demoPayload();
     state.history = demoHistory();
@@ -127,6 +158,21 @@ function boot(): void {
   void openLive();
 }
 
+/** 安装后打开的欢迎页（独立标签页）：说明权限用途 + 填 key + 一键授权。 */
+async function openWelcome(): Promise<void> {
+  state.screen = 'welcome';
+  state.home = 'welcome';
+  render();
+  try {
+    state.settings = await loadSettings();
+    state.hostGranted = await hasHostPermission();
+  } catch (error) {
+    console.warn('[tiaokan]', error);
+  }
+  state.screen = 'welcome';
+  render();
+}
+
 async function openLive(): Promise<void> {
   state.screen = 'loading';
   render();
@@ -139,7 +185,8 @@ async function openLive(): Promise<void> {
     state.host = hostOf(state.url);
     state.serviceName = state.host || '这页';
 
-    if (!(await hasHostPermission())) {
+    state.hostGranted = await hasHostPermission();
+    if (!state.hostGranted) {
       if (DEV_DIAGNOSTICS) diagnostics.push('未授予站点访问权限，未开始扫描。');
       state.screen = 'gate';
       state.home = 'gate';
@@ -158,7 +205,7 @@ async function openLive(): Promise<void> {
 
 function demoScreen(): Screen {
   const name = new URLSearchParams(location.search).get('screen');
-  const allowed: Screen[] = ['summary', 'check', 'detail', 'loading', 'empty', 'onboard', 'history', 'settings', 'gate'];
+  const allowed: Screen[] = ['summary', 'check', 'detail', 'loading', 'empty', 'onboard', 'history', 'settings', 'gate', 'welcome', 'nokey'];
   if (name && (allowed as string[]).includes(name)) return name as Screen;
   return 'summary';
 }
@@ -197,13 +244,30 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         await onTab(el.dataset.tab);
         return;
       case 'start-analyze':
-      case 'save-start':
         await beginAnalyze();
         return;
-      case 'skip':
-        state.screen = 'empty';
-        state.home = 'empty';
+      case 'save-start':
+        await saveStart();
+        return;
+      case 'open-onboard':
+        state.screen = 'onboard';
+        state.home = 'onboard';
         state.error = '';
+        state.notice = '';
+        render();
+        return;
+      case 'welcome-start':
+        await welcomeStart();
+        return;
+      case 'grant-permission':
+        await grantPermission();
+        return;
+      case 'skip':
+        state.onboardSkipped = true;
+        state.error = '';
+        state.notice = '';
+        state.screen = state.settings.apiKey.trim() ? 'empty' : 'nokey';
+        state.home = state.screen;
         render();
         return;
       case 'save-settings':
@@ -299,6 +363,10 @@ async function onTab(tab: string | undefined): Promise<void> {
     render();
     return;
   }
+  if (state.home === 'nokey' && state.settings.apiKey.trim() && state.agreements.length > 0) {
+    await selectAgreement(state.selectedAgreement >= 0 ? state.selectedAgreement : 0);
+    return;
+  }
   state.screen = homeScreen();
   render();
 }
@@ -321,14 +389,92 @@ async function beginAnalyze(): Promise<void> {
   const grantedPromise = requestHostPermission();
   await persistSettings();
   const granted = await grantedPromise;
+  state.hostGranted = granted;
   if (!granted) {
-    state.error = '没有跨站权限。可以把协议正文贴到下面。';
+    state.error = '未授权站点访问。可以再点一次授权，或把协议正文贴到下面。';
     state.screen = 'empty';
     state.home = 'empty';
     render();
     return;
   }
   await runAnalyzeFromPage();
+}
+
+/** onboard 页「保存并开始」：保存 key 后继续解析当前所选协议，不重扫、不丢选择。 */
+async function saveStart(): Promise<void> {
+  absorbFields();
+  if (isDemo()) {
+    state.payload = demoPayload();
+    state.screen = 'summary';
+    state.home = 'summary';
+    render();
+    return;
+  }
+  // request 必须在这次点击的同步段里发出，不能先等 storage。
+  const request = state.hostGranted ? Promise.resolve(true) : requestHostPermission();
+  await persistSettings();
+  const granted = await request;
+  state.hostGranted = await hasHostPermission();
+  if (!granted) {
+    state.error = '未授权站点访问。可以再点一次授权，或把协议正文贴到下面。';
+    state.screen = 'empty';
+    state.home = 'empty';
+    render();
+    return;
+  }
+  state.onboardSkipped = false;
+  if (state.agreements.length > 0) {
+    await selectAgreement(state.selectedAgreement >= 0 ? state.selectedAgreement : 0);
+  } else {
+    await runAnalyzeFromPage();
+  }
+}
+
+/** 欢迎页按钮：同一手势里同步发出权限请求，再保存 key。 */
+async function welcomeStart(): Promise<void> {
+  absorbFields();
+  if (isDemo()) {
+    state.notice = '✓ 已保存（演示模式）';
+    state.screen = 'welcome';
+    render();
+    return;
+  }
+  const request = state.hostGranted ? Promise.resolve(true) : requestHostPermission();
+  await persistSettings();
+  const granted = await request;
+  state.hostGranted = await hasHostPermission();
+  state.error = '';
+  state.notice = granted
+    ? '✓ 已开启。打开任意注册 / 登录页，右下角会出现条看提醒。'
+    : '未授权站点访问。之后可在条看设置里重新授权，或把协议正文贴进面板解析。';
+  state.screen = 'welcome';
+  render();
+}
+
+/** 设置页「去授权」：同一手势里同步发出权限请求。 */
+async function grantPermission(): Promise<void> {
+  absorbFields();
+  if (isDemo()) {
+    state.notice = '演示模式不连网。';
+    state.screen = 'settings';
+    render();
+    return;
+  }
+  const request = state.hostGranted ? Promise.resolve(true) : requestHostPermission();
+  await persistSettings();
+  const granted = await request;
+  state.hostGranted = await hasHostPermission();
+  state.error = '';
+  state.notice = granted ? '✓ 已授权站点访问' : '未授权站点访问';
+  state.screen = 'settings';
+  render();
+}
+
+async function refreshPermission(): Promise<void> {
+  const granted = await hasHostPermission();
+  if (granted === state.hostGranted) return;
+  state.hostGranted = granted;
+  if (state.screen === 'settings' || state.screen === 'welcome') render();
 }
 
 async function runAnalyzeFromPage(): Promise<void> {
@@ -446,6 +592,15 @@ function applyAnalyze(response: unknown): void {
           diagnostics.push(`所选协议：直接读取 ${fetch}${typeof render === 'string' ? `；浏览器渲染 ${render}` : ''}`);
         });
       }
+    }
+    if (code === 'no-key' && state.onboardSkipped) {
+      // 用户已经看过「开始之前」并跳过：missing key 是状态而不是页面跳转，
+      // 切换协议时不再把用户弹回 onboard，保留 picker 继续看缓存或去填 key。
+      state.error = '';
+      state.screen = 'nokey';
+      state.home = 'nokey';
+      render();
+      return;
     }
     state.error = analyzeError(code);
     state.screen = code === 'no-key' ? 'onboard' : 'empty';
@@ -598,7 +753,7 @@ function render(): void {
 
 function shellHtml(): TemplateResult {
   const view = historyActive ? archive : state;
-  const showPicker = !historyActive && state.agreements.length > 0 && ['summary', 'check', 'detail', 'loading', 'empty'].includes(state.screen);
+  const showPicker = !historyActive && state.agreements.length > 0 && ['summary', 'check', 'detail', 'loading', 'empty', 'nokey'].includes(state.screen);
   return html`
     ${view.error ? html`<p class="banner" role="alert">${view.error}</p>` : nothing}
     ${view.notice ? html`<p class="${noticeClass(view.notice)}" role="status">${view.notice}</p>` : nothing}
@@ -640,9 +795,13 @@ function screenHtml(view: typeof archive): TemplateResult {
     case 'history':
       return historyHtml(state.history);
     case 'settings':
-      return settingsHtml(state.settings);
+      return settingsHtml(state.settings, state.hostGranted);
     case 'gate':
       return gateHtml();
+    case 'welcome':
+      return welcomeHtml(state.settings, state.hostGranted);
+    case 'nokey':
+      return noKeyHtml(state.agreements.length > 0);
     default:
       return gateHtml();
   }
@@ -653,8 +812,10 @@ function gateHtml(): TemplateResult {
   return html`<div class="center">
   <h3>开始读这页的协议</h3>
   <p class="gate-note"><b>${name}</b> · 注册页</p>
-  <p>第一次解析会请求访问协议页面。拒绝的话可以改粘贴文本。</p>
-  <button class="btn primary" type="button" data-action="start-analyze">开始解析这页 →</button>
+  <p>条看需要读取网站内容的权限，才能识别登录页的协议链接并读取协议正文。</p>
+  <p>点击后 Chrome 会提示「读取和更改您在所有网站上的所有数据」——这是所有站点权限的统一措辞。条看只读取你选择解析的协议，不记录浏览历史。</p>
+  <button class="btn primary" type="button" data-action="start-analyze">授权并开始解析 →</button>
+  <p>拒绝的话仍可把协议正文粘贴到面板里解析。</p>
 </div>`;
 }
 

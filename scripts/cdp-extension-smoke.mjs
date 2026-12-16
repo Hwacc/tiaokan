@@ -39,6 +39,13 @@ document.getElementById('tos').onclick=function(){window.open('/fixture-terms.ht
 document.getElementById('pp').onclick=function(){window.open('/fixture-policy.html','_blank');};
 </script></body></html>`);
 const longText = '本隐私政策说明我们如何收集、使用、保存和保护您的个人信息。'.repeat(40);
+// Google 登录识别步骤：账号框是 type=text、无 placeholder，字段语义只在 aria-label 里
+fs.writeFileSync(path.join(fixtures, 'identifier.html'), `<!doctype html><html><head><meta charset="utf-8"><title>登录 - Google 账号</title></head>
+<body><h1>登录</h1>
+<form><input type="text" name="identifier" id="identifierId" autocomplete="username" aria-label="邮箱或电话号码"><br>
+<input type="password" name="hiddenPassword" aria-hidden="true" tabindex="-1" style="display:none"><br>
+<a href="https://accounts.google.com/TOS?privacy=true">隐私权</a> <a href="https://accounts.google.com/TOS">条款</a>
+<button>下一步</button></form></body></html>`);
 fs.writeFileSync(path.join(fixtures, 'privacy.html'), `<!doctype html><html><head><meta charset="utf-8"><title>隐私政策 - 示例网</title></head>
 <body><h1>隐私政策</h1><p>${longText}</p><p>${longText}</p></body></html>`);
 fs.writeFileSync(path.join(fixtures, 'article.html'), `<!doctype html><html><head><meta charset="utf-8"><title>一篇普通文章</title></head>
@@ -200,6 +207,13 @@ check('同站重访仍出 pill', Boolean(await waitFor(() => evalJs(PILL))));
 // 2) 文章页 → 无 pill
 await nav(`${base}/article.html`, 3000);
 check('article.html 无 pill', (await evalJs(PILL)) === null);
+// aria-label-only 账号框（Google identifier 步骤）：无可见密码框也应识别为 T1/T0 出 pill
+await nav(`${base}/identifier.html`, 2200);
+const identifierPill = await waitFor(async () => {
+  const p = await evalJs(PILL);
+  return p && p.includes('条看') ? p : null;
+}, 5000);
+check('aria-label 账号框（Google 登录样式）出 pill', Boolean(identifierPill), identifierPill?.slice(0, 60) ?? 'null');
 
 // 3) 隐私政策页 → 无 pill、工具栏角标 1
 await nav(`${base}/privacy.html`, 3000);
@@ -360,6 +374,29 @@ if (workerTarget) {
           return s?.banner.includes('API key') && s.onboard ? s : null;
         }, 12000);
         check('未配置 API key 且无缓存时回退到填写页', Boolean(missState) && prompts.length === 2, missState?.banner);
+        // 点「先看看」后切换协议：不再被弹回 onboard；已缓存协议仍可看，未缓存协议停在缺少 key 状态
+        await evalNoKey(`document.querySelector('[data-action="skip"]').click()`);
+        const skipped = await waitFor(async () => {
+          const s = await popupState();
+          return !s.banner && !s.onboard && await evalNoKey(`document.body.innerText.includes('还没有 API key')`) ? s : null;
+        }, 3000);
+        const selectNoKey = (index) => evalNoKey(`(() => {
+          const s = document.querySelector('#agreement-select');
+          if (!s) return false;
+          s.value = ${JSON.stringify(String(index))};
+          s.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()`);
+        await selectNoKey(1);
+        const stayedNoKey = await waitFor(() => evalNoKey(
+          `document.body.innerText.includes('还没有 API key') && !document.body.innerText.includes('自带 API key') && Boolean(document.querySelector('#agreement-select'))`,
+        ), 4000);
+        check('跳过 onboard 后切换协议停在缺少 key 状态而非弹回 onboard', Boolean(skipped && stayedNoKey), skipped ? 'no-key screen' : 'skip failed');
+        await selectNoKey(0);
+        const cachedAfterSkip = await waitFor(() => evalNoKey(
+          `Boolean(document.querySelector('.verdict') && document.querySelector('.docs')?.textContent.includes('用户协议样例'))`,
+        ), 5000);
+        check('跳过 onboard 后切换协议仍可查看已缓存报告', Boolean(cachedAfterSkip) && prompts.length === 2);
         noKeyPopup.ws.close();
         await browser.send('Target.closeTarget', { targetId: noKeyTarget.id });
       } else {
@@ -379,6 +416,15 @@ if (workerTarget) {
 await nav(`chrome-extension://${extId}/popup/index.html?demo=1`, 2000);
 const popupText = await evalJs(`document.body ? document.body.innerText : ''`);
 check('popup demo 渲染', typeof popupText === 'string' && popupText.length > 80 && popupText.includes('条看'), `${(popupText || '').length} chars`);
+
+// 5b) 安装欢迎页（标签页模式）：说明全网权限用途；测试版已预授权限 → 显示已授权
+await nav(`chrome-extension://${extId}/popup/index.html?welcome=1`, 1500);
+const welcomeText = await evalJs(`document.body ? document.body.innerText : ''`);
+check('欢迎页渲染并说明权限用途', typeof welcomeText === 'string' &&
+  welcomeText.includes('欢迎使用条看') &&
+  welcomeText.includes('读取和更改您在所有网站上的所有数据') &&
+  welcomeText.includes('已授权') &&
+  !welcomeText.includes('注册 / 登录页出现'), `${(welcomeText || '').length} chars`);
 
 // 6) 扩展重载后：已开标签里的旧 content script 应静默收摊，不再报 Extension context invalidated
 // 先确认 console 采集真的工作（否则下面的断言会空转）

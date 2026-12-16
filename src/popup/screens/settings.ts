@@ -3,7 +3,7 @@ import { CLASS_ORDER, TAXONOMY } from '../../core/taxonomy';
 import type { Settings } from '../../storage/settings';
 import { byokFields } from '../format';
 
-export function settingsHtml(settings: Settings): TemplateResult {
+export function settingsHtml(settings: Settings, hostGranted = false): TemplateResult {
   const focus = new Set(settings.focus);
   const chips = CLASS_ORDER.map((cls) => {
     const on = focus.has(cls) ? ' on' : '';
@@ -17,6 +17,10 @@ export function settingsHtml(settings: Settings): TemplateResult {
 <p class="empty-note">关注的类会在摘要里标「已关注」，仍显示全部要点。</p>
 <div class="sect">触发</div>
 <div class="set-row"><span>只在注册 / 登录页出现<span class="set-sub">其他页面不自动出 pill</span></span><button class="switch${pillOn}" type="button" data-action="switch" data-key="autoPill" aria-pressed="${pressed}" aria-label="只在注册页出现"></button></div>
+<div class="sect">站点访问</div>
+<div class="set-row"><span>读取网站内容<span class="set-sub">识别登录页的协议链接、读取协议正文</span></span>${hostGranted
+  ? html`<span class="perm-ok">✓ 已授权</span>`
+  : html`<button class="mini-btn" type="button" data-action="grant-permission">去授权</button>`}</div>
 <div class="sect">自带 API key</div>
 ${byokFields(settings)}
 <div class="row">

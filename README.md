@@ -20,9 +20,11 @@ npm run build
 
 ## 首次使用
 
-1. 点工具栏的「**条**」图标 → 进 **设置**，填 BYOK：`baseUrl` / `model` / `apiKey`
+1. 安装后会自动打开 **欢迎页**（独立标签页）：先说明为什么需要「读取和更改您在所有网站上的所有数据」权限，再引导点「授权并开启」、填 BYOK：`baseUrl` / `model` / `apiKey`
    （默认占位：`https://api.deepseek.com/v1` + `deepseek-chat`；换成任何 OpenAI-compatible 端点都行）
-2. 点 **测试连接**，看到「✓ 连接正常」即通
+   - 授权前工具栏图标会一直挂角标「1」，授权后自动清除
+   - 关掉欢迎页也没关系：点工具栏的「**条**」图标 → 「授权并开始解析」，或进 **设置** → 站点访问「去授权」
+2. 在 **设置** 里点 **测试连接**，看到「✓ 连接正常」即通（欢迎页不阻塞这一步）
 3. 打开任意注册/登录页 → 右下角会出现 pill「条看 · N 份协议」
 4. 打开协议正文页（如 `/privacy`）→ 只在工具栏图标上亮角标数字
 5. 任意页面：右键 →「**用条看读这页**」
@@ -39,7 +41,7 @@ npm run build
 | `scripting` | 在你授权后注入 content script；右键手动读页时取页面链接 |
 | `activeTab` | 你点工具栏图标时，才能读当前标签 |
 | `contextMenus` | 右键菜单「用条看读这页」 |
-| `optional_host_permissions: *://*/*` | **安装时不申请**。首次点「开始解析」时在弹窗里请求一次；拒绝了就退回手动粘贴文本 |
+| `optional_host_permissions: *://*/*` | **安装时不申请**。安装完自动打开欢迎页引导授权（或之后在面板「授权并开始解析」/ 设置页「去授权」里请求）；拒绝了就退回手动粘贴文本 |
 
 ## 怎么保证不瞎编
 
@@ -83,7 +85,7 @@ src/
   adapters/  detect(T0/T1/T2) / legalLinks / htmlToText / fetchDoc / runAnalyze / permissions / pill
   storage/   settings / history / pillState
   entry/     background.ts / content.ts
-  popup/     index.html / popup.ts / popup.css / screens/*（lit-html 模板）
+  popup/     index.html / popup.ts / popup.css / screens/*（lit-html 模板，含 welcome 欢迎页）
 tests/       与 src 同构的单测
 scripts/     cost.ts（token 成本实测）
 public/      manifest.json / icons
