@@ -139,13 +139,6 @@ async function openLive(): Promise<void> {
     state.host = hostOf(state.url);
     state.serviceName = state.host || '这页';
 
-    if (!state.settings.apiKey.trim()) {
-      if (DEV_DIAGNOSTICS) diagnostics.push('未配置 API key，未开始解析。');
-      state.screen = 'onboard';
-      state.home = 'onboard';
-      render();
-      return;
-    }
     if (!(await hasHostPermission())) {
       if (DEV_DIAGNOSTICS) diagnostics.push('未授予站点访问权限，未开始扫描。');
       state.screen = 'gate';
@@ -324,13 +317,6 @@ async function beginAnalyze(): Promise<void> {
     render();
     return;
   }
-  if (!state.settings.apiKey.trim()) {
-    state.screen = 'onboard';
-    state.home = 'onboard';
-    state.error = '还没有 API key。填好后再解析。';
-    render();
-    return;
-  }
   // request 必须在这次点击的同步段里发出，不能先等 storage。
   const grantedPromise = requestHostPermission();
   await persistSettings();
@@ -427,12 +413,6 @@ async function submitPaste(): Promise<void> {
   if (isDemo()) {
     state.payload = demoPayload();
     state.screen = 'summary';
-    render();
-    return;
-  }
-  if (!state.settings.apiKey.trim()) {
-    state.error = '还没有 API key。填好后再解析。';
-    state.screen = 'onboard';
     render();
     return;
   }

@@ -318,6 +318,56 @@ if (workerTarget) {
       livePopup.ws.close();
       await browser.send('Target.closeTarget', { targetId: liveTarget.id });
     }
+
+    // 未配置 API key：仍能扫描页面并用本地缓存出报告；缓存未命中才提示配置
+    const swNow = (await debugTargets()).find((target) => target.type === 'service_worker' && target.url.includes(extId));
+    if (swNow) {
+      const w = await connect(swNow.webSocketDebuggerUrl);
+      await w.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const { settings } = await chrome.storage.local.get(['settings']);
+          await chrome.storage.local.set({settings: {...(settings || {}), apiKey: ''}});
+          await chrome.action.openPopup();
+        })()`,
+        awaitPromise: true,
+      });
+      w.ws.close();
+      const noKeyTarget = await findLivePopup();
+      if (noKeyTarget) {
+        const noKeyPopup = await connect(noKeyTarget.webSocketDebuggerUrl);
+        const evalNoKey = async (expression) => (await noKeyPopup.send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
+        const popupState = () => evalNoKey(`({reported: Boolean(document.querySelector('.verdict')), docs: document.querySelector('.docs')?.textContent || '', diag: document.querySelector('.diagnostics pre')?.textContent || '', banner: document.querySelector('.banner')?.textContent || '', onboard: document.body.innerText.includes('自带 API key')})`);
+        const cachedState = await waitFor(async () => {
+          const s = await popupState();
+          return s?.reported ? s : null;
+        }, 14000);
+        check('未配置 API key 仍用本地缓存出报告', Boolean(
+          cachedState && cachedState.docs.includes('用户协议样例') &&
+          cachedState.diag.includes('使用当前协议的缓存报告') &&
+          !cachedState.diag.includes('未配置 API key') &&
+          prompts.length === 2
+        ), cachedState?.diag.replaceAll('\n', ' | ').slice(0, 140));
+        await evalNoKey(`(() => {
+          const s = document.querySelector('#agreement-select');
+          if (!s) return;
+          chrome.storage.local.remove(${JSON.stringify(`report:127.0.0.1:${base}/fixture-policy.html`)}).then(() => {
+            s.value = '1';
+            s.dispatchEvent(new Event('change', {bubbles: true}));
+          });
+        })()`);
+        const missState = await waitFor(async () => {
+          const s = await popupState();
+          return s?.banner.includes('API key') && s.onboard ? s : null;
+        }, 12000);
+        check('未配置 API key 且无缓存时回退到填写页', Boolean(missState) && prompts.length === 2, missState?.banner);
+        noKeyPopup.ws.close();
+        await browser.send('Target.closeTarget', { targetId: noKeyTarget.id });
+      } else {
+        check('未配置 API key 仍用本地缓存出报告', false, '未打开面板');
+      }
+    } else {
+      check('未配置 API key 仍用本地缓存出报告', false, '未找到扩展 service worker');
+    }
   } else {
     check('打开真实工具栏面板', false, opened.result?.exceptionDetails?.exception?.description);
   }
@@ -359,7 +409,11 @@ console.log(`\n${checks.length - failed.length}/${checks.length} passed`);
 
 // 清理：只杀自己的 Chrome 进程树
 const pid = chrome.pid;
-await new Promise((resolve) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => resolve()));
+if (process.platform === 'win32') {
+  await new Promise((resolve) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => resolve()));
+} else {
+  try { chrome.kill('SIGKILL'); } catch { /* 已退出 */ }
+}
 page.ws.close(); browser.ws.close(); server.close();
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows 文件句柄偶尔还占着 */ }
 process.exit(failed.length ? 1 : 0);
