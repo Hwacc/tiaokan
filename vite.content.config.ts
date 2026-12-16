@@ -4,22 +4,26 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
-/** content script 必须是单文件 IIFE：页面里不能有静态 import。 */
-export default defineConfig({
-  root,
-  publicDir: false,
-  build: {
-    outDir: resolve(root, 'dist'),
-    emptyOutDir: false,
-    copyPublicDir: false,
-    sourcemap: false,
-    target: 'es2022',
-    cssCodeSplit: false,
-    lib: {
-      entry: resolve(root, 'src/entry/content.ts'),
-      name: 'XiaoziContent',
-      formats: ['iife'],
-      fileName: () => 'content.js',
+/** content script 必须是单文件 IIFE：页面里不能有静态 import。dev 不压缩 + sourcemap。 */
+export default defineConfig(({ mode }) => {
+  const prod = mode === 'production';
+  return {
+    root,
+    publicDir: false,
+    build: {
+      outDir: resolve(root, 'dist'),
+      emptyOutDir: false,
+      copyPublicDir: false,
+      minify: prod,
+      sourcemap: !prod,
+      target: 'es2022',
+      cssCodeSplit: false,
+      lib: {
+        entry: resolve(root, 'src/entry/content.ts'),
+        name: 'TiaokanContent',
+        formats: ['iife'],
+        fileName: () => 'content.js',
+      },
     },
-  },
+  };
 });

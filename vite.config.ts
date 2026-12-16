@@ -4,25 +4,34 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
-export default defineConfig({
-  root,
-  publicDir: resolve(root, 'public'),
-  build: {
-    outDir: resolve(root, 'dist'),
-    emptyOutDir: true,
-    modulePreload: false,
-    sourcemap: false,
-    target: 'es2022',
-    rollupOptions: {
-      input: {
-        background: resolve(root, 'src/entry/background.ts'),
-      },
-      output: {
-        format: 'es',
-        entryFileNames: '[name].js',
-        chunkFileNames: 'chunks/[name].js',
-        assetFileNames: 'assets/[name][extname]',
+/**
+ * 默认（--mode development）产物不压缩 + 带 sourcemap：侧载调试时 console 报错能直接看源码。
+ * 发版用 `npm run build:prod`（--mode production）：压缩、不带 map。
+ * 注意 vite build 的默认 mode 是 production，所以 dev 脚本必须显式带 --mode development。
+ */
+export default defineConfig(({ mode }) => {
+  const prod = mode === 'production';
+  return {
+    root,
+    publicDir: resolve(root, 'public'),
+    build: {
+      outDir: resolve(root, 'dist'),
+      emptyOutDir: true,
+      modulePreload: false,
+      minify: prod,
+      sourcemap: !prod,
+      target: 'es2022',
+      rollupOptions: {
+        input: {
+          background: resolve(root, 'src/entry/background.ts'),
+        },
+        output: {
+          format: 'es',
+          entryFileNames: '[name].js',
+          chunkFileNames: 'chunks/[name].js',
+          assetFileNames: 'assets/[name][extname]',
+        },
       },
     },
-  },
+  };
 });

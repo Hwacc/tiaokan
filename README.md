@@ -58,7 +58,8 @@ npm run build
 | `npm run e2e` | **真浏览器 e2e**（先 `npm run build`）：无头 Chrome 加载 `dist`，fixture 断言 登录页 pill / 弹窗 pill / 隐私页角标 / popup 渲染（7 项） |
 | `npm run e2e:real` | **真实站点探测**（先 `npm run build`）：无头 Chrome 访问真实登录/隐私页，对比「页面事实推出的期望 tier」与「真出现 pill」；默认 8 个 URL，可传参自定义 |
 | `npx tsc --noEmit` | 类型检查 |
-| `npm run build` | 产出 `dist/manifest.json`、`dist/background.js`、`dist/content.js`（IIFE）、`dist/popup/index.html` |
+| `npm run build` | 本地产物：**不压缩 + 带 sourcemap**（`dist/*.js` 可读、报错能对回 `src/*.ts`），产出 `dist/manifest.json`、`background.js`、`content.js`、`content-main.js`（IIFE）、`popup/index.html` |
+| `npm run build:prod` | 发版用：压缩、不带 sourcemap（目前还没发过，仅备用） |
 | `node --experimental-strip-types scripts/cost.ts --dry` | 成本脚本自检（不发网络） |
 | `TIAOKAN_API_KEY=sk-xxx node --experimental-strip-types scripts/cost.ts <url> [url...]` | 真跑一份协议统计 token 与估算成本（`TIAOKAN_BASE_URL` / `TIAOKAN_MODEL` 可覆盖） |
 
