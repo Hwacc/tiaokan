@@ -64,6 +64,7 @@ npm run build
 | `npm run e2e` | **真浏览器 e2e**（先 `npm run build`）：无头 Chrome 加载 `dist`，验证登录页重访和弹窗重开时的 pill、隐私页角标和 popup 渲染 |
 | `npm run e2e:real` | **真实站点探测**（先 `npm run build`）：无头 Chrome 访问真实登录/隐私页，对比「页面事实推出的期望 tier」与「真出现 pill」；默认 8 个 URL，可传参自定义 |
 | `npx tsc --noEmit` | 类型检查 |
+| `npm run dev` | 监听开发：先完整构建一次，再并行监听 `src/` 与 `public/` 并在改动后重写 `dist/`（dev 构建，不压缩 + sourcemap）。改完在 `chrome://extensions` 重新加载扩展、刷新待测页 |
 | `npm run build` | 本地产物：**不压缩 + 带 sourcemap**（`dist/*.js` 可读、报错能对回 `src/*.ts`），产出 `dist/manifest.json`、`background.js`、`content.js`、`content-main.js`（IIFE）、`popup/index.html` |
 | `npm run build:prod` | 发版用：压缩、不带 sourcemap（目前还没发过，仅备用） |
 | `node --experimental-strip-types scripts/cost.ts --dry` | 成本脚本自检（不发网络） |
