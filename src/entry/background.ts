@@ -1,5 +1,5 @@
 import { pickLegalLinks } from '../adapters/legalLinks';
-import { syncContentScript } from '../adapters/permissions';
+import { injectIntoOpenTabs, syncContentScript } from '../adapters/permissions';
 import {
   analyzeLinks,
   analyzeText,
@@ -63,7 +63,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 function keepScripts(): void {
-  void syncContentScript().catch((error: unknown) => {
+  void (async () => {
+    await syncContentScript();
+    await injectIntoOpenTabs();
+  })().catch((error: unknown) => {
     console.warn('[tiaokan]', error);
   });
 }

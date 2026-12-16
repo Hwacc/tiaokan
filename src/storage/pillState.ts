@@ -49,3 +49,8 @@ export async function dismissHost(host: string, area?: StorageLike): Promise<voi
   map[host] = true;
   await store.set({ [DISMISSED_KEY]: map });
 }
+
+/** 重测/开发用：清掉所有 host 的「已关闭 / 上次出现」记录。 */
+export async function resetPillState(area?: StorageLike): Promise<void> {
+  await resolveArea(area).remove([DISMISSED_KEY, LAST_PILL_AT_KEY]);
+}

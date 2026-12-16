@@ -25,5 +25,6 @@ ${byokFields(settings)}
 <div class="set-row is-muted" aria-disabled="true"><span>官方额度<span class="v2">v2</span><span class="set-sub">还没开放</span></span></div>
 <div class="sect">数据</div>
 <div class="set-row"><span>清理本地档案<span class="set-sub">删掉这台电脑上的解析记录</span></span><button class="mini-btn" type="button" data-action="clear-history">清理本地档案</button></div>
+<div class="set-row"><span>重置提醒状态<span class="set-sub">之前出现过 pill 的站今天可以再出一次</span></span><button class="mini-btn" type="button" data-action="reset-pill-state">重置</button></div>
 <p class="empty-note">v0.1.0 · 非法律意见 · 不记录浏览历史</p>`;
 }

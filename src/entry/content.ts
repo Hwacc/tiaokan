@@ -16,9 +16,12 @@ import { dismissHost, markPillShown, shouldShowPill } from '../storage/pillState
 
 const RESCAN_MS = 400;
 const HINT_MS = 3000;
-const HINT_TEXT = '点工具栏的「字」图标查看';
+const HINT_TEXT = '点工具栏的「条」图标查看';
 const EMAIL_OR_PHONE = /phone|mobile|tel|手机|邮箱|email/i;
-const CONSENT = /同意|已阅读|agree|accept/i;
+const CONSENT =
+  /(同意|已阅读|已同意).{0,20}(协议|条款|隐私|规则|声明|政策)|(agree|accept).{0,24}(terms|privacy|policy|agreement)|i\s+(have\s+)?read/i;
+const AUTH_WORDS =
+  /登录|登陆|注册|创建账号|立即注册|sign\s*in|log\s*in|sign\s*up|signup|register|create\s+account|join\s+(now|us)/i;
 const MARK = '__tiaokanContentV1';
 
 interface CollectResponse {
@@ -59,6 +62,7 @@ function hasVisiblePassword(): boolean {
 function hasEmailOrPhone(): boolean {
   for (const node of document.querySelectorAll('input')) {
     if (!(node instanceof HTMLInputElement)) continue;
+    if (node.type === 'hidden' || !isVisible(node)) continue;
     if (node.type === 'email') return true;
     const blob = `${node.type} ${node.name} ${node.id} ${node.placeholder}`;
     if (EMAIL_OR_PHONE.test(blob)) return true;
@@ -102,9 +106,18 @@ function nearbyText(box: HTMLInputElement): string {
 function hasConsent(): boolean {
   for (const node of document.querySelectorAll('input[type="checkbox"]')) {
     if (!(node instanceof HTMLInputElement)) continue;
+    if (!isVisible(node)) continue;
     if (CONSENT.test(nearbyText(node))) return true;
   }
   return false;
+}
+
+/** 标题 / h1 / 正文前 4000 字里出现登录、注册等字样。 */
+function hasAuthWords(): boolean {
+  const heading = `${document.title} ${document.querySelector('h1')?.textContent ?? ''}`;
+  if (AUTH_WORDS.test(heading)) return true;
+  const body = document.body?.innerText ?? '';
+  return AUTH_WORDS.test(body.slice(0, 4000));
 }
 
 function collectFacts(): PageFacts {
@@ -114,6 +127,7 @@ function collectFacts(): PageFacts {
     hasPassword: hasVisiblePassword(),
     hasEmailOrPhone: hasEmailOrPhone(),
     hasConsent: hasConsent(),
+    hasAuthWords: hasAuthWords(),
     title: document.title,
     h1: h1 || undefined,
     textLength: document.body?.innerText.length ?? 0,
@@ -369,11 +383,36 @@ async function runDetect(): Promise<void> {
   }
 }
 
+/**
+ * 登录/注册弹窗（T1）大多不在 URL 上体现：点击「登录」后 DOM 才插进一个密码框，
+ * 或者把一个隐藏的弹窗切成可见（改 class/style）。所以既要看子节点，也要看少量属性。
+ */
+function observeDom(): void {
+  if (typeof MutationObserver === 'undefined' || !document.documentElement) return;
+  let timer = 0;
+  const observer = new MutationObserver(() => {
+    if (timer) return;
+    timer = window.setTimeout(() => {
+      timer = 0;
+      if (!document.hidden) schedule();
+    }, RESCAN_MS);
+  });
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open'],
+  });
+}
+
 function start(): void {
   hookHistory();
   window.addEventListener('popstate', schedule);
   window.addEventListener('hashchange', schedule);
+  window.addEventListener('load', schedule);
   window.addEventListener('pagehide', clearBadge);
+  window.setTimeout(schedule, 1500); // SPA / 懒渲染：首屏之后再复查一次
+  observeDom();
   chrome.runtime.onMessage.addListener(onMessage);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {

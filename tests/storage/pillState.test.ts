@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dismissHost, markPillShown, shouldShowPill } from '../../src/storage/pillState';
+import { dismissHost, markPillShown, resetPillState, shouldShowPill } from '../../src/storage/pillState';
 import { createMockArea } from './mockArea';
 
 const HOUR = 60 * 60 * 1000;
@@ -27,5 +27,15 @@ describe('pillState', () => {
     expect(await shouldShowPill('a.com', T0 + HOUR, area)).toBe(false);
     expect(await shouldShowPill('a.com', T0 + 25 * HOUR, area)).toBe(false);
     expect(await shouldShowPill('b.com', T0 + 25 * HOUR, area)).toBe(true);
+  });
+
+  it('resetPillState clears both dismissal and the 24h window', async () => {
+    const area = createMockArea();
+    await markPillShown('a.com', T0, area);
+    await dismissHost('a.com', area);
+    expect(await shouldShowPill('a.com', T0 + HOUR, area)).toBe(false);
+
+    await resetPillState(area);
+    expect(await shouldShowPill('a.com', T0 + HOUR, area)).toBe(true);
   });
 });

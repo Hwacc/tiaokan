@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectTier, isAuthUrl } from '../../src/adapters/detect';
+import { detectTier, isAuthHost, isAuthUrl } from '../../src/adapters/detect';
 import type { PageFacts } from '../../src/adapters/detect';
 import { pickLegalLinks } from '../../src/adapters/legalLinks';
 
@@ -8,6 +8,7 @@ function page(partial: Partial<PageFacts> & Pick<PageFacts, 'url'>): PageFacts {
     hasPassword: false,
     hasEmailOrPhone: false,
     hasConsent: false,
+    hasAuthWords: false,
     ...partial,
   };
 }
@@ -23,11 +24,22 @@ describe('isAuthUrl', () => {
     expect(isAuthUrl('https://x.com/?tab=登陆')).toBe(true);
   });
 
-  it('does not treat region, catalog, or ordinary articles as auth', () => {
+  it('matches auth subdomains even when the path is bare', () => {
+    expect(isAuthHost('https://login.taobao.com/')).toBe(true);
+    expect(isAuthHost('https://passport.x.com/')).toBe(true);
+    expect(isAuthHost('https://account.x.com/security')).toBe(true);
+    expect(isAuthHost('https://auth.x.com/')).toBe(true);
+    expect(isAuthUrl('https://login.x.com/')).toBe(true);
+    expect(isAuthUrl('https://passport.weibo.com/')).toBe(true);
+    expect(isAuthUrl('https://login.x.com/article/123')).toBe(true); // host 是认证子域
+  });
+
+  it('does not treat region, catalog, loginhelp, or ordinary articles as auth', () => {
     expect(isAuthUrl('https://x.com/region/1')).toBe(false);
     expect(isAuthUrl('https://x.com/catalog/9')).toBe(false);
     expect(isAuthUrl('https://x.com/article/123')).toBe(false);
-    expect(isAuthUrl('https://login.x.com/article/123')).toBe(false);
+    expect(isAuthUrl('https://x.com/loginhelp')).toBe(false);
+    expect(isAuthUrl('https://www.x.com/blog/post')).toBe(false);
   });
 });
 
@@ -40,6 +52,30 @@ describe('detectTier', () => {
     }))).toBe('T0');
   });
 
+  it('returns T0 on an auth subdomain with bare path', () => {
+    expect(detectTier(page({
+      url: 'https://login.taobao.com/',
+      hasPassword: true,
+      hasAuthWords: true,
+    }))).toBe('T0');
+  });
+
+  it('returns T0 for a phone-only login (no visible password)', () => {
+    expect(detectTier(page({
+      url: 'https://passport.x.com/',
+      hasEmailOrPhone: true,
+      hasAuthWords: true,
+    }))).toBe('T0');
+  });
+
+  it('returns T1 for a login modal on a non-auth page (password + auth words, no consent)', () => {
+    expect(detectTier(page({
+      url: 'https://x.com/',
+      hasPassword: true,
+      hasAuthWords: true,
+    }))).toBe('T1');
+  });
+
   it('returns T1 when a password field and consent appear off an auth URL', () => {
     expect(detectTier(page({
       url: 'https://x.com/',
@@ -48,15 +84,27 @@ describe('detectTier', () => {
     }))).toBe('T1');
   });
 
-  it('returns T2 for a long Zhihu privacy page', () => {
+  it('returns null for a bare password field with no auth wording on a non-auth page', () => {
+    expect(detectTier(page({
+      url: 'https://x.com/',
+      hasPassword: true,
+    }))).toBeNull();
+  });
+
+  it('returns T2 for a long Zhihu privacy page and for a shorter (900 chars) one', () => {
     expect(detectTier(page({
       url: 'https://www.zhihu.com/term/privacy',
       title: '隐私保护指引',
       textLength: 5000,
     }))).toBe('T2');
+    expect(detectTier(page({
+      url: 'https://x.com/privacy',
+      title: '隐私政策',
+      textLength: 900,
+    }))).toBe('T2');
   });
 
-  it('returns null for an ordinary article and for a short legal page', () => {
+  it('returns null for an ordinary article and for a very short legal page', () => {
     expect(detectTier(page({
       url: 'https://x.com/article/123',
       title: '一篇普通文章',
@@ -65,7 +113,7 @@ describe('detectTier', () => {
     expect(detectTier(page({
       url: 'https://www.zhihu.com/term/privacy',
       title: '隐私保护指引',
-      textLength: 1000,
+      textLength: 600,
     }))).toBeNull();
   });
 });

@@ -3,6 +3,7 @@ import { CLASS_ORDER } from '../core/taxonomy';
 import type { ClauseClass, Result } from '../core/types';
 import { createLlmCall } from '../llm/openaiCompat';
 import { clearHistory, listHistory, type HistoryEntry } from '../storage/history';
+import { resetPillState } from '../storage/pillState';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '../storage/settings';
 import { demoHistory, demoPayload } from './demo';
 import { escapeHtml } from './format';
@@ -213,6 +214,12 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         absorbFields();
         state.settings = { ...state.settings, autoPill: !state.settings.autoPill };
         await persistSettings();
+        state.screen = 'settings';
+        render();
+        return;
+      case 'reset-pill-state':
+        if (!isDemo() && extensionReady()) await resetPillState();
+        state.notice = '已重置提醒状态';
         state.screen = 'settings';
         render();
         return;
