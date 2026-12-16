@@ -1,5 +1,6 @@
 import { pickLegalLinks } from '../adapters/legalLinks';
 import { injectIntoOpenTabs, syncContentScript } from '../adapters/permissions';
+import { renderDocInTab } from '../adapters/renderDoc';
 import {
   analyzeLinks,
   analyzeText,
@@ -189,6 +190,7 @@ function depsFrom(settings: Settings): AnalyzeLinksDeps {
     }),
     focus: settings.focus,
     model: settings.model,
+    renderImpl: renderDocInTab,
   };
 }
 

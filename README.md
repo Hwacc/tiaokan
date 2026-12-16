@@ -86,6 +86,7 @@ public/      manifest.json / icons
 - 协议对话超过 12 个 chunk 时不会截断、也不会在结果里标注「未读完」
 - 弹窗里的协议若是 `span` 等无 `href` 节点（bilibili 登录弹窗就是这样）：靠 MAIN 世界的 `window.open` 钩子 + content 端「探测点击（设 `dataset.tiaokanSuppressOpen=1`，钩子返回 null 不开窗）→ 读 `dataset.tiaokanOpened`」拿到地址。**若站点用 `location` 跳转而不是 `window.open`，探测点击拦不住，会把页面带走**（真实站点里还没遇到，已知风险）
 - 在 `chrome://extensions` 重载/更新扩展后，已经开着的标签里的旧 content script 会静默退场（不报 `Extension context invalidated`）；要让该标签重新生效需刷新一下页面
+- 协议页若是 JS 注入 / SPA 壳（如百度：`protocal.html` 由 `agreement_pc.js` 灌正文、`privacy.baidu.com` 整页前端渲染），plain fetch 只有几十字 → 自动兜底开一个**后台标签页**真渲染后读 `innerText` 再关掉（标签栏会闪一下；最多 3 条并发 2）
 - 只做中文场景优先；不抓登录后 / APP 内协议
 - iframe 里的登录框（`allFrames` 未开，例如 163 邮箱）未覆盖
 - 没有变更监控、公共协议库、官方额度（都是 v2）

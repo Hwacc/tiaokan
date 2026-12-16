@@ -100,6 +100,26 @@ describe('analyzeLinks', () => {
     expect(calls).toBe(2);
   });
 
+  it('falls back to renderImpl when plain fetch only returns a JS shell (too short)', async () => {
+    const shell = () => page('百度隐私保护平台', '', 200);
+    const fetchImpl: typeof fetch = async () => shell();
+    const renderedUrl = 'https://privacy.baidu.com/policy/PrivacyPolicy';
+    const renderImpl = async (url: string) =>
+      url === renderedUrl
+        ? { ok: true as const, text: '甲'.repeat(1200), title: '百度隐私政策' }
+        : { ok: false as const, reason: 'too-short' };
+    const outcome = await analyzeLinks([renderedUrl], { llm: silentLlm(), fetchImpl, renderImpl });
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.docTitle).toBe('百度隐私政策');
+  });
+
+  it('returns no-docs when both fetch and render fail', async () => {
+    const fetchImpl: typeof fetch = async () => page('百度隐私保护平台', '', 200);
+    const renderImpl = async () => ({ ok: false as const, reason: 'too-short' });
+    const outcome = await analyzeLinks([SHORT_URL], { llm: silentLlm(), fetchImpl, renderImpl });
+    expect(outcome).toEqual({ ok: false, error: 'no-docs' });
+  });
+
   it('maps a total analyze failure to no-llm', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
