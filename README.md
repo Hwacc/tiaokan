@@ -55,10 +55,11 @@ npm run build
 | 命令 | 作用 |
 |---|---|
 | `npm test` | Vitest 单测（core / adapters / llm / storage / popup screens） |
+| `npm run e2e` | **真浏览器 e2e**（先 `npm run build`）：无头 Chrome 加载 `dist`，fixture 断言 登录页 pill / 弹窗 pill / 隐私页角标 / popup 渲染（7 项） |
 | `npx tsc --noEmit` | 类型检查 |
 | `npm run build` | 产出 `dist/manifest.json`、`dist/background.js`、`dist/content.js`（IIFE）、`dist/popup/index.html` |
 | `node --experimental-strip-types scripts/cost.ts --dry` | 成本脚本自检（不发网络） |
-| `XIAOZI_API_KEY=sk-xxx node --experimental-strip-types scripts/cost.ts <url> [url...]` | 真跑一份协议统计 token 与估算成本（`XIAOZI_BASE_URL` / `XIAOZI_MODEL` 可覆盖） |
+| `TIAOKAN_API_KEY=sk-xxx node --experimental-strip-types scripts/cost.ts <url> [url...]` | 真跑一份协议统计 token 与估算成本（`TIAOKAN_BASE_URL` / `TIAOKAN_MODEL` 可覆盖） |
 
 popup 预览：加载后打开 `popup/index.html?demo=1` 可用内置 mock 结果看 8 个屏（不花真钱）。
 
