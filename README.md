@@ -83,10 +83,11 @@ public/      manifest.json / icons
 
 - `htmlToText` 是正则版（可能抽不全 / 抽歪），还没换 offscreen 的 `DOMParser`
 - 协议对话超过 12 个 chunk 时不会截断、也不会在结果里标注「未读完」
-- T1（同页弹窗型注册）只有单测，没在真实站点验证过
+- 弹窗里的协议若是 `span` 等无 `href` 节点（bilibili 登录弹窗就是这样）：靠 MAIN 世界的 `window.open` 钩子 + content 端「探测点击（设 `dataset.tiaokanSuppressOpen=1`，钩子返回 null 不开窗）→ 读 `dataset.tiaokanOpened`」拿到地址。**若站点用 `location` 跳转而不是 `window.open`，探测点击拦不住，会把页面带走**（真实站点里还没遇到，已知风险）
 - 只做中文场景优先；不抓登录后 / APP 内协议
+- iframe 里的登录框（`allFrames` 未开，例如 163 邮箱）未覆盖
 - 没有变更监控、公共协议库、官方额度（都是 v2）
-- 只做过单测 + 无头 Chrome 跑 popup 8 屏；真浏览器侧载手测见下
+- 真实页面验证范围：`npm run e2e:real`（github / 知乎 / bilibili / 微博 / 淘宝 / 小红书 / 知乎隐私页 / 抖音 / bilibili 首页弹窗）。真浏览器里的「授权弹窗」与 LLM 真解析仍需人工 + key
 
 ## v1 手测清单
 

@@ -31,10 +31,13 @@ fs.writeFileSync(path.join(fixtures, 'modal.html'), `<!doctype html><html><head>
 <body><header><button id="open">登录</button></header><main><h1>欢迎来到示例网</h1><p>普通内容。</p></main>
 <div id="modal" style="display:none"><h2>登录/注册</h2>
 <input name="phone" placeholder="手机号"><input type="password" name="password" placeholder="密码">
-<label><input type="checkbox"> 我已阅读并同意《服务协议》</label>
-<a href="/privacy.html">《用户协议》</a> <a href="/privacy.html">《隐私政策》</a><button>登录</button></div>
-<script>document.getElementById('open').onclick=function(){document.getElementById('modal').style.display='block';};</script>
-</body></html>`);
+<p>登录即代表同意 <span id="tos">用户协议</span> 和 <span id="pp">隐私政策</span></p>
+<button>登录</button></div>
+<script>
+document.getElementById('open').onclick=function(){document.getElementById('modal').style.display='block';};
+document.getElementById('tos').onclick=function(){window.open('/privacy.html','_blank');};
+document.getElementById('pp').onclick=function(){window.open('/privacy.html','_blank');};
+</script></body></html>`);
 const longText = '本隐私政策说明我们如何收集、使用、保存和保护您的个人信息。'.repeat(40);
 fs.writeFileSync(path.join(fixtures, 'privacy.html'), `<!doctype html><html><head><meta charset="utf-8"><title>隐私政策 - 示例网</title></head>
 <body><h1>隐私政策</h1><p>${longText}</p><p>${longText}</p></body></html>`);
@@ -177,7 +180,8 @@ const modalPill = await waitFor(async () => {
   return t && t.includes('条看') ? t : null;
 });
 check('modal 点击前无 pill', before === null);
-check('modal 点击后出 pill', Boolean(modalPill), modalPill?.slice(0, 60) ?? 'null');
+check('modal 点击后出 pill（span+window.open 协议节点，探测点击得出链接）', Boolean(modalPill), modalPill?.slice(0, 60) ?? 'null');
+check('探测点击没有真的开新标签', (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).filter((t) => t.type === 'page').length === 1);
 
 // 5) popup（demo 模式）真扩展上下文渲染
 await nav(`chrome-extension://${extId}/popup/index.html?demo=1`, 2000);

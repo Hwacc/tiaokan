@@ -23,6 +23,11 @@ const CONSENT =
 const AUTH_WORDS =
   /登录|登陆|注册|创建账号|立即注册|sign\s*in|log\s*in|sign\s*up|signup|register|create\s+account|join\s+(now|us)/i;
 const MARK = '__tiaokanContentV1';
+/** 协议名文案（弹窗里常见 <span>用户协议</span> 这类无 href 的节点）。 */
+const LEGAL_NODE =
+  /用户协议|用户使用协议|服务协议|服务条款|使用协议|隐私政策|隐私保护指引|隐私权政策|隐私协议|个人信息保护|terms of service|privacy policy|terms and conditions|user agreement/i;
+const PROBE_WAIT_MS = 80;
+const PROBE_COOLDOWN_MS = 2000;
 
 interface CollectResponse {
   ok: true;
@@ -39,6 +44,11 @@ let pillRoot: HTMLElement | null = null;
 let hintTimer = 0;
 let rescanTimer = 0;
 const suppressed = new Set<string>();
+const probeCache: { href: string; links: string[]; at: number } = { href: '', links: [], at: 0 };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 function pageHost(): string {
   return location.hostname;
@@ -270,6 +280,89 @@ function mountPill(host: string, count: number): void {
   pillRoot = root;
 }
 
+/**
+ * 找「像协议名、但没有 href」的可点节点：只认认证表单容器里（往上 6 层内有 input）的可见节点，
+ * 取最内层的那个，避免点到整块协议说明容器。
+ */
+function findLegalTextNodes(): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const node of document.querySelectorAll<HTMLElement>('span, div, button, p, label')) {
+    if (node.closest('[data-tiaokan-pill]')) continue;
+    if (node.querySelector('input, textarea, select')) continue;
+    const text = (node.textContent ?? '').trim();
+    if (!text || text.length > 60 || !LEGAL_NODE.test(text)) continue;
+    if (!isVisible(node)) continue;
+    const hasMatchingChild = Array.from(node.children).some((child) => LEGAL_NODE.test((child.textContent ?? '').trim()));
+    if (hasMatchingChild) continue;
+    let ancestor: HTMLElement | null = node.parentElement;
+    let insideForm = false;
+    for (let depth = 0; depth < 6 && ancestor; depth++) {
+      if (ancestor.querySelector('input')) {
+        insideForm = true;
+        break;
+      }
+      ancestor = ancestor.parentElement;
+    }
+    if (!insideForm) continue;
+    out.push(node);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/**
+ * 探测无 href 的协议节点：MAIN 世界的 content-main.ts 钩住了 window.open，会把地址写进
+ * documentElement.dataset.tiaokanOpened。这里设 dataset.tiaokanSuppressOpen='1' 后派发一次 click，
+ * 读回地址再清掉标记（所以真实浏览器里不会弹新窗口；页面若用 location 跳转则拦不住，见 README 已知限制）。
+ */
+async function probeOpenLinks(): Promise<string[]> {
+  const href = location.href;
+  if (probeCache.href === href) {
+    if (probeCache.links.length > 0) return probeCache.links;
+    if (probeCache.at > 0 && Date.now() - probeCache.at < PROBE_COOLDOWN_MS) return [];
+  }
+  const nodes = findLegalTextNodes();
+  if (nodes.length === 0) {
+    probeCache.href = href;
+    probeCache.links = [];
+    probeCache.at = 0;
+    return [];
+  }
+  const found: string[] = [];
+  const root = document.documentElement;
+  for (const node of nodes.slice(0, 4)) {
+    delete root.dataset.tiaokanOpened;
+    root.dataset.tiaokanSuppressOpen = '1';
+    try {
+      node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    } catch {
+      /* ignore */
+    }
+    await sleep(PROBE_WAIT_MS);
+    const raw = root.dataset.tiaokanOpened;
+    delete root.dataset.tiaokanSuppressOpen;
+    delete root.dataset.tiaokanOpened;
+    if (!raw) continue;
+    try {
+      const abs = new URL(raw, location.href).href;
+      if (/^https?:/.test(abs) && !found.includes(abs)) found.push(abs);
+    } catch {
+      /* ignore */
+    }
+  }
+  probeCache.href = href;
+  probeCache.links = found;
+  probeCache.at = Date.now();
+  return found;
+}
+
+/** 先看页面锚点；一条都没有时再探测弹窗里「span + JS」型协议节点。 */
+async function resolveLinks(): Promise<string[]> {
+  const anchored = pickLegalLinks(collectAnchors());
+  if (anchored.length > 0) return anchored;
+  return probeOpenLinks();
+}
+
 function isAuthTier(tier: Tier | null): boolean {
   return tier === 'T0' || tier === 'T1';
 }
@@ -299,7 +392,11 @@ async function syncPill(token: number): Promise<void> {
     return;
   }
 
-  const links = pickLegalLinks(collectAnchors());
+  const links = await resolveLinks();
+  if (!stillAuth()) {
+    if (token === epoch) leavePill();
+    return;
+  }
   if (links.length === 0) {
     leavePill();
     return;
@@ -319,7 +416,7 @@ async function syncPill(token: number): Promise<void> {
     if (suppressed.has(host) || !allowed) return;
   }
 
-  const count = pickLegalLinks(collectAnchors()).length;
+  const count = links.length;
   if (!stillAuth() || count === 0) {
     if (token === epoch) leavePill();
     return;
@@ -335,20 +432,19 @@ async function syncPill(token: number): Promise<void> {
   }
 }
 
-function collectResponse(): CollectResponse {
-  return {
-    ok: true,
-    links: pickLegalLinks(collectAnchors()),
-    title: document.title,
-    url: location.href,
-    tier: detectTier(collectFacts()),
-  };
-}
-
 function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void): boolean | undefined {
   if (!message || typeof message !== 'object') return;
   if ((message as { type?: unknown }).type !== 'COLLECT_LINKS') return;
-  sendResponse(collectResponse());
+  void (async () => {
+    const links = await resolveLinks();
+    sendResponse({
+      ok: true,
+      links,
+      title: document.title,
+      url: location.href,
+      tier: detectTier(collectFacts()),
+    } satisfies CollectResponse);
+  })();
   return true;
 }
 

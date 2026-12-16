@@ -17,6 +17,7 @@ const DEFAULT_URLS = [
   'https://login.taobao.com/member/login.jhtml',
   'https://www.xiaohongshu.com/login',
   'https://www.zhihu.com/term/privacy',
+  'https://www.bilibili.com/',
   'https://www.douyin.com/',
 ];
 const urls = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_URLS;
@@ -166,19 +167,14 @@ for (const url of urls) {
   );
   if (!ok) console.log(`      facts: title=${JSON.stringify(facts.title)} h1=${JSON.stringify(facts.h1)} pill=${JSON.stringify(facts.pill)}`);
 
-  // 真实站点的弹窗型登录：没 pill 时，试着点一次页面上的「登录」按钮再看
+  // 真实站点的弹窗型登录：没 pill 时，试着点一次页面上的「登录」再判
   if (!gotPill && !tier) {
-    const clicked = await evalJs(`(() => {
-      const re = /^(登录|登录\/注册|登\s*录|注册|Sign in|Log in|Sign up)$/i;
-      const nodes = Array.from(document.querySelectorAll('button,a,[role="button"]'));
-      const hit = nodes.find((el) => {
-        if (!el.offsetParent) return false;
-        const t = (el.innerText || '').trim();
-        return re.test(t) && !el.closest('[data-tiaokan-pill]');
-      });
+    const clicked = await evalJs(String.raw`(() => {
+      const all = Array.from(document.querySelectorAll('button,a,div,span,li,p'));
+      const hit = all.find((el) => el.offsetParent && el.children.length === 0 && /^(登录|登录\/注册|注册|Sign in|Log in|Sign up)$/.test((el.textContent || '').trim()));
       if (!hit) return null;
       hit.click();
-      return (hit.innerText || '').trim();
+      return (hit.textContent || '').trim();
     })()`);
     if (clicked) {
       await sleep(3000);
