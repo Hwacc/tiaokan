@@ -4,7 +4,7 @@ import { byokFields } from '../format';
 export function onboardHtml(settings: Settings): string {
   return `<div class="ob">
   <h2>开始之前</h2>
-  <p>小字用模型读协议。v1 只支持把 key 放在这台电脑上。</p>
+  <p>条看用模型读协议。v1 只支持把 key 放在这台电脑上。</p>
   <button class="btn ghost" type="button" data-action="skip">先看看（跳过）</button>
   <div class="opt is-muted" aria-disabled="true"><span class="v2">v2</span><b>官方额度</b><span>还没开放。</span></div>
   <div class="opt">

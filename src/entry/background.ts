@@ -12,7 +12,7 @@ import { createLlmCall } from '../llm/openaiCompat';
 import { addHistory, type HistoryEntry } from '../storage/history';
 import { loadSettings, type Settings } from '../storage/settings';
 
-const MENU_ID = 'xiaozi-read';
+const MENU_ID = 'tiaokan-read';
 const BADGE_COLOR = '#24406B';
 
 interface PageAnchors {
@@ -27,7 +27,7 @@ type AnalyzeResponse =
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create(
-    { id: MENU_ID, contexts: ['page'], title: '用小字读这页' },
+    { id: MENU_ID, contexts: ['page'], title: '用条看读这页' },
     () => {
       void chrome.runtime.lastError;
     },
@@ -56,7 +56,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   void onMessage(message, sender)
     .then(sendResponse)
     .catch((error: unknown) => {
-      console.warn('[xiaozi]', error);
+      console.warn('[tiaokan]', error);
       sendResponse({ ok: false, error: 'no-llm' });
     });
   return true;
@@ -64,7 +64,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 function keepScripts(): void {
   void syncContentScript().catch((error: unknown) => {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
   });
 }
 
@@ -89,7 +89,7 @@ async function readThisPage(tabId: number): Promise<void> {
     });
     collected = readCollected(injected?.result);
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
   }
 
   const links = collected ? pickLegalLinks(collected.anchors) : [];
@@ -99,7 +99,7 @@ async function readThisPage(tabId: number): Promise<void> {
   }
 
   const outcome = await analyzePage(links, { url: collected.url, title: collected.title });
-  if (!outcome.ok) console.warn('[xiaozi]', outcome.error);
+  if (!outcome.ok) console.warn('[tiaokan]', outcome.error);
 }
 
 async function onMessage(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
@@ -139,7 +139,7 @@ async function setBadge(n: number, tabId: number | undefined): Promise<void> {
   await chrome.action.setBadgeText({ tabId, text: shown ? String(n) : '' });
   await chrome.action.setTitle({
     tabId,
-    title: shown ? `小字 · 这页有 ${n} 份协议 · 点开看` : '小字',
+    title: shown ? `条看 · 这页有 ${n} 份协议 · 点开看` : '条看',
   });
 }
 
@@ -148,7 +148,7 @@ async function openPopup(): Promise<{ ok: boolean }> {
     await chrome.action.openPopup();
     return { ok: true };
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     return { ok: false };
   }
 }

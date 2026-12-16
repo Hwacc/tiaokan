@@ -4,7 +4,7 @@ import { PILL_CSS, pillHtml } from '../../src/adapters/pill';
 describe('pillHtml', () => {
   it('names the product, the agreement count, and the close control', () => {
     const html = pillHtml(3);
-    expect(html).toContain('小字');
+    expect(html).toContain('条看');
     expect(html).toContain('3 份协议');
     expect(html).toContain('×');
   });

@@ -86,7 +86,7 @@ async function runAnalyze(doc: RawDoc, deps: AnalyzeLinksDeps, linkCount: number
       text: doc.text,
     };
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     return { ok: false, error: 'no-llm' };
   }
 }

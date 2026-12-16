@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "小字",
+  "name": "条看",
   "version": "0.1.0",
   "description": "把注册页上的协议读成一句话结论和要点。",
   "permissions": ["storage", "scripting", "activeTab", "contextMenus"],

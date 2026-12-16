@@ -19,7 +19,7 @@ const HINT_MS = 3000;
 const HINT_TEXT = '点工具栏的「字」图标查看';
 const EMAIL_OR_PHONE = /phone|mobile|tel|手机|邮箱|email/i;
 const CONSENT = /同意|已阅读|agree|accept/i;
-const MARK = '__xiaoziContentV1';
+const MARK = '__tiaokanContentV1';
 
 interface CollectResponse {
   ok: true;
@@ -135,7 +135,7 @@ function post(message: object): void {
       void chrome.runtime.lastError;
     });
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
   }
 }
 
@@ -180,7 +180,7 @@ function onPillClick(host: string): void {
       if (failed) showHint();
     });
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     showHint();
   }
 }
@@ -191,13 +191,13 @@ function onDismiss(host: string): void {
   activeHost = null;
   removePill();
   void dismissHost(host).catch((error) => {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
   });
   post({ type: 'PILL_DISMISSED', host });
 }
 
 function placeHost(host: HTMLElement): void {
-  host.setAttribute('data-xiaozi-pill', '');
+  host.setAttribute('data-tiaokan-pill', '');
   host.style.setProperty('all', 'initial', 'important');
   host.style.setProperty('position', 'fixed', 'important');
   host.style.setProperty('right', '16px', 'important');
@@ -210,7 +210,7 @@ function placeHost(host: HTMLElement): void {
 
 function mountPill(host: string, count: number): void {
   removePill();
-  document.querySelectorAll('[data-xiaozi-pill]').forEach((node) => node.remove());
+  document.querySelectorAll('[data-tiaokan-pill]').forEach((node) => node.remove());
 
   const root = document.createElement('div');
   placeHost(root);
@@ -220,7 +220,7 @@ function mountPill(host: string, count: number): void {
     sheet.replaceSync(PILL_CSS);
     shadow.adoptedStyleSheets = [sheet];
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     const style = document.createElement('style');
     style.textContent = PILL_CSS;
     shadow.append(style);
@@ -317,7 +317,7 @@ async function syncPill(token: number): Promise<void> {
   try {
     await markPillShown(host);
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
   }
 }
 
@@ -365,7 +365,7 @@ async function runDetect(): Promise<void> {
     await syncPill(token);
     if (token === epoch) syncBadge(detectTier(collectFacts()));
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
   }
 }
 

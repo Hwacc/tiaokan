@@ -1,6 +1,6 @@
 export const ALL_HOSTS = '*://*/*';
 
-const SCRIPT_ID = 'xiaozi';
+const SCRIPT_ID = 'tiaokan';
 
 /** 是否已经拿到全部站点的可选主机权限。 */
 export async function hasHostPermission(): Promise<boolean> {

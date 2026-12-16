@@ -140,7 +140,7 @@ async function openLive(): Promise<void> {
     }
     await runAnalyzeFromPage();
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     state.error = error instanceof Error ? error.message : '没有打开成功。';
     state.screen = 'empty';
     state.home = 'empty';
@@ -241,7 +241,7 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         return;
     }
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     state.error = error instanceof Error ? error.message : '没有完成。';
     if (state.screen === 'loading') state.screen = 'empty';
     render();
@@ -312,7 +312,7 @@ async function runAnalyzeFromPage(): Promise<void> {
   try {
     links = await collectFromTab();
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     if (token !== analyzeToken) return;
     state.error = '读不到这页的链接。可以改用粘贴文本。';
     state.screen = 'empty';
@@ -612,7 +612,7 @@ async function requestHostPermission(): Promise<boolean> {
   try {
     return await chrome.permissions.request({ origins: [HOST_ORIGIN] });
   } catch (error) {
-    console.warn('[xiaozi]', error);
+    console.warn('[tiaokan]', error);
     return false;
   }
 }
