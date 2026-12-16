@@ -153,13 +153,63 @@ function collectAnchors(): AnchorLike[] {
   return links;
 }
 
+let domObserver: MutationObserver | null = null;
+let dead = false;
+
+/**
+ * 扩展被重载 / 更新 / 卸载后，已打开标签里的旧 content script 会变成孤儿：
+ * chrome.runtime.id 变 undefined，之后任何 chrome.* 调用都抛「Extension context invalidated.」。
+ * 这是每个扩展都会遇到的正常生命周期，不是 bug —— 发现后静默收摊、不再刷 console。
+ */
+function extensionAlive(): boolean {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function isInvalidated(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /context invalidated/i.test(message);
+}
+
+function teardown(): void {
+  if (dead) return;
+  dead = true;
+  domObserver?.disconnect();
+  domObserver = null;
+  window.clearTimeout(rescanTimer);
+  window.clearTimeout(hintTimer);
+  removePill();
+  badgeOn = false;
+  activeHost = null;
+}
+
+/** 统一收口：context invalidated 就收摊，其余才打 console.warn。 */
+function reportError(error: unknown): void {
+  if (isInvalidated(error) || !extensionAlive()) {
+    teardown();
+    return;
+  }
+  console.warn('[tiaokan]', error);
+}
+
 function post(message: object): void {
+  if (dead || !extensionAlive()) {
+    teardown();
+    return;
+  }
   try {
     chrome.runtime.sendMessage(message, () => {
-      void chrome.runtime.lastError;
+      try {
+        void chrome.runtime.lastError;
+      } catch {
+        teardown();
+      }
     });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    reportError(error);
   }
 }
 
@@ -200,11 +250,15 @@ function showHint(): void {
 function onPillClick(host: string): void {
   try {
     chrome.runtime.sendMessage({ type: 'PILL_CLICKED', host }, (response: { ok?: boolean } | undefined) => {
-      const failed = chrome.runtime.lastError != null || response?.ok === false;
-      if (failed) showHint();
+      try {
+        const failed = chrome.runtime.lastError != null || response?.ok === false;
+        if (failed && extensionAlive()) showHint();
+      } catch {
+        teardown();
+      }
     });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    reportError(error);
     showHint();
   }
 }
@@ -215,7 +269,7 @@ function onDismiss(host: string): void {
   activeHost = null;
   removePill();
   void dismissHost(host).catch((error) => {
-    console.warn('[tiaokan]', error);
+    reportError(error);
   });
   post({ type: 'PILL_DISMISSED', host });
 }
@@ -244,7 +298,7 @@ function mountPill(host: string, count: number): void {
     sheet.replaceSync(PILL_CSS);
     shadow.adoptedStyleSheets = [sheet];
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    reportError(error);
     const style = document.createElement('style');
     style.textContent = PILL_CSS;
     shadow.append(style);
@@ -428,27 +482,44 @@ async function syncPill(token: number): Promise<void> {
   try {
     await markPillShown(host);
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    reportError(error);
   }
 }
 
 function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void): boolean | undefined {
+  if (dead || !extensionAlive()) {
+    teardown();
+    return;
+  }
   if (!message || typeof message !== 'object') return;
   if ((message as { type?: unknown }).type !== 'COLLECT_LINKS') return;
   void (async () => {
-    const links = await resolveLinks();
-    sendResponse({
-      ok: true,
-      links,
-      title: document.title,
-      url: location.href,
-      tier: detectTier(collectFacts()),
-    } satisfies CollectResponse);
+    try {
+      const links = await resolveLinks();
+      sendResponse({
+        ok: true,
+        links,
+        title: document.title,
+        url: location.href,
+        tier: detectTier(collectFacts()),
+      } satisfies CollectResponse);
+    } catch (error) {
+      reportError(error);
+      try {
+        sendResponse({ ok: false } as unknown as CollectResponse);
+      } catch {
+        /* 端口已断，忽略 */
+      }
+    }
   })();
   return true;
 }
 
 function schedule(): void {
+  if (dead || !extensionAlive()) {
+    teardown();
+    return;
+  }
   window.clearTimeout(rescanTimer);
   rescanTimer = window.setTimeout(() => {
     void runDetect();
@@ -475,7 +546,7 @@ async function runDetect(): Promise<void> {
     await syncPill(token);
     if (token === epoch) syncBadge(detectTier(collectFacts()));
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    reportError(error);
   }
 }
 
@@ -499,6 +570,7 @@ function observeDom(): void {
     attributes: true,
     attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open'],
   });
+  domObserver = observer;
 }
 
 function start(): void {

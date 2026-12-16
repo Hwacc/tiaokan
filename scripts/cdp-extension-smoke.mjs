@@ -85,13 +85,14 @@ for (let i = 0; i < 100 && !fs.existsSync(devtoolsPortFile); i++) await sleep(20
 if (!fs.existsSync(devtoolsPortFile)) throw new Error('Chrome 没有启动调试端口');
 const [debugPort, browserPath] = fs.readFileSync(devtoolsPortFile, 'utf8').trim().split('\n');
 
-async function connect(url) {
+async function connect(url, onEvent) {
   const ws = new WebSocket(url);
   let seq = 0;
   const pending = new Map();
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+    if (onEvent) onEvent(m);
   };
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const send = (method, params = {}) => new Promise((resolve) => {
@@ -109,8 +110,18 @@ if (!extId) throw new Error('Extensions.loadUnpacked 失败: ' + JSON.stringify(
 await sleep(3000); // 等 onInstalled → 注册 content script
 
 const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+const pageEvents = [];
 const pageTarget = targets.find((t) => t.type === 'page');
-const page = await connect(pageTarget.webSocketDebuggerUrl);
+const page = await connect(pageTarget.webSocketDebuggerUrl, (m) => {
+  if (m.method === 'Runtime.consoleAPICalled') {
+    const text = (m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+    pageEvents.push(`console.${m.params.type}: ${text}`.slice(0, 200));
+  }
+  if (m.method === 'Runtime.exceptionThrown') {
+    const d = m.params.exceptionDetails;
+    pageEvents.push(`exception: ${(d.exception?.description || d.text || '').slice(0, 200)}`);
+  }
+});
 await page.send('Page.enable');
 await page.send('Runtime.enable');
 const evalJs = async (expression) => (await page.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))
@@ -187,6 +198,30 @@ check('探测点击没有真的开新标签', (await (await fetch(`http://127.0.
 await nav(`chrome-extension://${extId}/popup/index.html?demo=1`, 2000);
 const popupText = await evalJs(`document.body ? document.body.innerText : ''`);
 check('popup demo 渲染', typeof popupText === 'string' && popupText.length > 80 && popupText.includes('条看'), `${(popupText || '').length} chars`);
+
+// 6) 扩展重载后：已开标签里的旧 content script 应静默收摊，不再报 Extension context invalidated
+// 先确认 console 采集真的工作（否则下面的断言会空转）
+await evalJs(`console.warn('[tiaokan] capture-probe')`);
+await sleep(200);
+check('console 事件采集有效', pageEvents.some((line) => line.includes('capture-probe')));
+
+await nav(`${base}/login.html`, 1800); // 认证页才会走到 chrome.storage 那一步（旧代码在这里报 invalidated）
+pageEvents.length = 0;
+// 从扩展自己的页面调 chrome.runtime.reload()（最可靠的重载方式）
+await browser.send('Target.createTarget', { url: `chrome-extension://${extId}/popup/index.html` });
+await sleep(1200);
+const tlist = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+const popupT = tlist.find((t) => t.url.includes(`chrome-extension://${extId}/popup`));
+if (popupT) {
+  const pc = await connect(popupT.webSocketDebuggerUrl);
+  await pc.send('Runtime.evaluate', { expression: 'chrome.runtime.reload()' });
+  pc.ws.close();
+}
+await sleep(1500);
+await evalJs(`document.body.appendChild(document.createElement('div'))`); // 触发旧 observer → schedule/runDetect
+await sleep(1500);
+const invalidationNoise = pageEvents.filter((line) => /tiaokan|context invalidated/i.test(line));
+check('扩展重载后不报 Extension context invalidated', invalidationNoise.length === 0, invalidationNoise.join(' | ').slice(0, 160));
 
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} passed`);
