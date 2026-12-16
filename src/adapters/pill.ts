@@ -1,6 +1,8 @@
+import { html, type TemplateResult } from 'lit-html';
+
 /** 右下角 pill。色板：纸 / 墨 / 墨靛，暗色走 prefers-color-scheme。 */
-export function pillHtml(count: number): string {
-  return `<div class="pill" role="button" tabindex="0">
+export function pillHtml(count: number): TemplateResult {
+  return html`<div class="pill" role="button" tabindex="0">
   <span class="mark" aria-hidden="true">条</span>
   <span class="name">条看</span>
   <span class="meta" data-count>· ${count} 份协议</span>

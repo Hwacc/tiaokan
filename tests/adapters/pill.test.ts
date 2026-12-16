@@ -1,12 +1,19 @@
+// @vitest-environment happy-dom
+import { render } from 'lit-html';
 import { describe, expect, it } from 'vitest';
 import { PILL_CSS, pillHtml } from '../../src/adapters/pill';
 
 describe('pillHtml', () => {
   it('names the product, the agreement count, and the close control', () => {
-    const html = pillHtml(3);
-    expect(html).toContain('条看');
-    expect(html).toContain('3 份协议');
-    expect(html).toContain('×');
+    const shadow = document.createElement('div').attachShadow({ mode: 'open' });
+    render(pillHtml(3), shadow);
+    const close = shadow.querySelector('.close');
+    expect(shadow.querySelector('.name')?.textContent).toBe('条看');
+    expect(shadow.querySelector('[data-count]')?.textContent).toBe('· 3 份协议');
+    expect(close?.textContent).toBe('×');
+    render(pillHtml(2), shadow);
+    expect(shadow.querySelector('[data-count]')?.textContent).toBe('· 2 份协议');
+    expect(shadow.querySelector('.close')).toBe(close);
   });
 });
 

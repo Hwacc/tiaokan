@@ -7,6 +7,8 @@ export interface HistoryEntry {
   host: string;
   title: string;
   url: string;
+  docUrl?: string;
+  docTitle?: string;
   docHash: string;
   headline: string;
   lampCounts: { red: number; amber: number; green: number };
@@ -40,6 +42,8 @@ function readEntry(value: unknown): HistoryEntry | null {
     host: raw.host,
     title: raw.title,
     url: raw.url,
+    ...(typeof raw.docUrl === 'string' && raw.docUrl ? { docUrl: raw.docUrl } : {}),
+    ...(typeof raw.docTitle === 'string' && raw.docTitle ? { docTitle: raw.docTitle } : {}),
     docHash: raw.docHash,
     headline: raw.headline,
     lampCounts: { red: counts.red, amber: counts.amber, green: counts.green },
@@ -60,6 +64,8 @@ function cloneEntry(entry: HistoryEntry): HistoryEntry {
     host: entry.host,
     title: entry.title,
     url: entry.url,
+    ...(entry.docUrl ? { docUrl: entry.docUrl } : {}),
+    ...(entry.docTitle ? { docTitle: entry.docTitle } : {}),
     docHash: entry.docHash,
     headline: entry.headline,
     lampCounts: { ...entry.lampCounts },
@@ -75,13 +81,14 @@ export async function listHistory(area?: StorageLike): Promise<HistoryEntry[]> {
 }
 
 /**
- * 同一 host + docHash 先去掉旧记录再插到最前。
+ * 同站同协议更新到最前；无协议地址时用正文哈希去重。
  * 超过 200 条时丢掉最旧的。
  */
 export async function addHistory(entry: HistoryEntry, area?: StorageLike): Promise<HistoryEntry[]> {
   const store = resolveArea(area);
   const current = await listHistory(store);
-  const rest = current.filter((item) => item.host !== entry.host || item.docHash !== entry.docHash);
+  const rest = current.filter((item) => item.host !== entry.host ||
+    (item.docUrl && entry.docUrl ? item.docUrl !== entry.docUrl : item.docHash !== entry.docHash));
   const next = [cloneEntry(entry), ...rest].slice(0, MAX_HISTORY);
   await store.set({ [HISTORY_KEY]: next });
   return next.map(cloneEntry);

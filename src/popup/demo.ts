@@ -46,7 +46,6 @@ export function demoPayload(): LastPayload {
     docUrl: 'https://taobao.com/register',
     docTitle: '隐私权政策',
     serviceName: '淘宝网',
-    linkCount: 3,
     contexts: { data_sharing: `前文${quote}后文` },
   };
 }

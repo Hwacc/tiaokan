@@ -1,14 +1,7 @@
+import { html, type TemplateResult } from 'lit-html';
+import { live } from 'lit-html/directives/live.js';
 import type { Settings } from '../storage/settings';
 import type { Finding, Lamp } from '../core/types';
-
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
 
 export function verdictCounts(findings: Finding[]): { present: number; absent: number } {
   let present = 0;
@@ -42,26 +35,26 @@ export function lampLabel(lamp: Lamp | undefined): string {
   return '';
 }
 
-export function lampShape(lamp: Lamp | undefined, role: 'lamp' | 'dot'): string {
-  return `<span class="${role} ${lampKind(lamp)}" aria-hidden="true"></span>`;
+export function lampShape(lamp: Lamp | undefined, role: 'lamp' | 'dot'): TemplateResult {
+  return html`<span class="${role} ${lampKind(lamp)}" aria-hidden="true"></span>`;
 }
 
 /** 引文在上下文中的位置用 mark 包住。没有上下文时只输出引文。 */
-export function markedQuote(quote: string, context: string | undefined): string {
-  if (!context) return `<mark>${escapeHtml(quote)}</mark>`;
+export function markedQuote(quote: string, context: string | undefined): TemplateResult {
+  if (!context) return html`<mark>${quote}</mark>`;
   const at = context.indexOf(quote);
-  if (at < 0 || quote.length === 0) return `<mark>${escapeHtml(quote)}</mark>`;
-  return `${escapeHtml(context.slice(0, at))}<mark>${escapeHtml(quote)}</mark>${escapeHtml(context.slice(at + quote.length))}`;
+  if (at < 0 || quote.length === 0) return html`<mark>${quote}</mark>`;
+  return html`${context.slice(0, at)}<mark>${quote}</mark>${context.slice(at + quote.length)}`;
 }
 
-export function textField(name: string, label: string, value: string, type = 'text'): string {
-  return `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" autocomplete="off" spellcheck="false"></label>`;
+export function textField(name: string, label: string, value: string, type = 'text'): TemplateResult {
+  return html`<label class="field"><span>${label}</span><input name="${name}" type="${type}" .value=${live(value)} autocomplete="off" spellcheck="false"></label>`;
 }
 
-export function byokFields(settings: Settings): string {
+export function byokFields(settings: Settings): TemplateResult[] {
   return [
     textField('baseUrl', '接口地址', settings.baseUrl),
     textField('model', '模型', settings.model),
     textField('apiKey', 'API key', settings.apiKey, 'password'),
-  ].join('');
+  ];
 }

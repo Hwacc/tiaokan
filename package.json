@@ -11,8 +11,12 @@
     "e2e:real": "node scripts/cdp-real-pages.mjs",
     "build:prod": "vite build && vite build --config vite.content.config.ts && vite build --config vite.content.main.config.ts && vite build --config vite.popup.config.ts"
   },
+  "dependencies": {
+    "lit-html": "^3.3.3"
+  },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",
     "vitest": "^5.1.2"

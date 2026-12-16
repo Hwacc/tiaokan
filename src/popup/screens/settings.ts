@@ -1,17 +1,18 @@
+import { html, type TemplateResult } from 'lit-html';
 import { CLASS_ORDER, TAXONOMY } from '../../core/taxonomy';
 import type { Settings } from '../../storage/settings';
-import { byokFields, escapeHtml } from '../format';
+import { byokFields } from '../format';
 
-export function settingsHtml(settings: Settings): string {
+export function settingsHtml(settings: Settings): TemplateResult {
   const focus = new Set(settings.focus);
   const chips = CLASS_ORDER.map((cls) => {
     const on = focus.has(cls) ? ' on' : '';
-    return `<button class="chip${on}" type="button" data-action="chip" data-cls="${cls}">${escapeHtml(TAXONOMY[cls].zh)}</button>`;
-  }).join('');
+    return html`<button class="chip${on}" type="button" data-action="chip" data-cls="${cls}">${TAXONOMY[cls].zh}</button>`;
+  });
   const pillOn = settings.autoPill ? ' on' : '';
   const pressed = settings.autoPill ? 'true' : 'false';
 
-  return `<div class="sect">我在意的</div>
+  return html`<div class="sect">我在意的</div>
 <div class="chips">${chips}</div>
 <p class="empty-note">关注的类会在摘要里标「已关注」，仍显示全部要点。</p>
 <div class="sect">触发</div>
@@ -25,6 +26,6 @@ ${byokFields(settings)}
 <div class="set-row is-muted" aria-disabled="true"><span>官方额度<span class="v2">v2</span><span class="set-sub">还没开放</span></span></div>
 <div class="sect">数据</div>
 <div class="set-row"><span>清理本地档案<span class="set-sub">删掉这台电脑上的解析记录</span></span><button class="mini-btn" type="button" data-action="clear-history">清理本地档案</button></div>
-<div class="set-row"><span>重置提醒状态<span class="set-sub">之前出现过 pill 的站今天可以再出一次</span></span><button class="mini-btn" type="button" data-action="reset-pill-state">重置</button></div>
+<div class="set-row"><span>重置提醒状态<span class="set-sub">恢复已手动关闭的站点提醒</span></span><button class="mini-btn" type="button" data-action="reset-pill-state">重置</button></div>
 <p class="empty-note">v0.1.0 · 非法律意见 · 不记录浏览历史</p>`;
 }

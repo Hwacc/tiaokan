@@ -1,4 +1,6 @@
-import { pickLegalLinks, type AnchorLike } from '../adapters/legalLinks';
+import { html, nothing, render as renderTemplate, type TemplateResult } from 'lit-html';
+import { live } from 'lit-html/directives/live.js';
+import { pickLegalAnchors, type AnchorLike } from '../adapters/legalLinks';
 import { CLASS_ORDER } from '../core/taxonomy';
 import type { ClauseClass, Result } from '../core/types';
 import { createLlmCall } from '../llm/openaiCompat';
@@ -6,7 +8,6 @@ import { clearHistory, listHistory, type HistoryEntry } from '../storage/history
 import { resetPillState } from '../storage/pillState';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '../storage/settings';
 import { demoHistory, demoPayload } from './demo';
-import { escapeHtml } from './format';
 import type { LastPayload } from './payload';
 import { checkHtml } from './screens/check';
 import { detailHtml } from './screens/detail';
@@ -19,6 +20,7 @@ import { summaryHtml } from './screens/summary';
 
 const HOST_ORIGIN = '*://*/*';
 const CLASS_SET = new Set<string>(CLASS_ORDER);
+const DEV_DIAGNOSTICS = import.meta.env.MODE === 'development';
 
 type Screen =
   | 'summary'
@@ -42,7 +44,8 @@ interface View {
   title: string;
   serviceName: string;
   tabId: number | null;
-  linkCount: number;
+  agreements: AnchorLike[];
+  selectedAgreement: number;
   history: HistoryEntry[];
   error: string;
   notice: string;
@@ -60,7 +63,8 @@ const state: View = {
   title: '',
   serviceName: '这页',
   tabId: null,
-  linkCount: 0,
+  agreements: [],
+  selectedAgreement: -1,
   history: [],
   error: '',
   notice: '',
@@ -68,6 +72,13 @@ const state: View = {
 };
 
 let analyzeToken = 0;
+let historyToken = 0;
+let historyActive = false;
+const archive: Pick<View, 'screen' | 'payload' | 'detailCls' | 'detailFrom' | 'error' | 'notice'> = {
+  screen: 'history', payload: null, detailCls: null, detailFrom: 'summary', error: '', notice: '',
+};
+const diagnostics: string[] = [];
+let scanDiagnosticCount = 0;
 
 function isDemo(): boolean {
   return new URLSearchParams(location.search).get('demo') === '1';
@@ -82,6 +93,15 @@ function isClauseClass(value: string | undefined): value is ClauseClass {
 }
 
 function boot(): void {
+  document.body.addEventListener('change', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLSelectElement && target.id === 'agreement-select' && target.value !== '') {
+      void selectAgreement(Number(target.value)).catch((error: unknown) => {
+        console.warn('[tiaokan]', error);
+        showAnalysisError('无法读取解析结果。');
+      });
+    }
+  });
   document.body.addEventListener('click', (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -96,10 +116,10 @@ function boot(): void {
     state.payload = demoPayload();
     state.history = demoHistory();
     state.serviceName = '淘宝网';
-    state.linkCount = 3;
     state.detailCls = 'data_sharing';
     state.screen = screen;
     state.home = 'summary';
+    historyActive = screen === 'history';
     render();
     return;
   }
@@ -119,21 +139,15 @@ async function openLive(): Promise<void> {
     state.host = hostOf(state.url);
     state.serviceName = state.host || '这页';
 
-    const last = await getLast(state.host);
-    if (last) {
-      state.payload = decorate(last);
-      state.screen = 'summary';
-      state.home = 'summary';
-      render();
-      return;
-    }
     if (!state.settings.apiKey.trim()) {
+      if (DEV_DIAGNOSTICS) diagnostics.push('未配置 API key，未开始解析。');
       state.screen = 'onboard';
       state.home = 'onboard';
       render();
       return;
     }
     if (!(await hasHostPermission())) {
+      if (DEV_DIAGNOSTICS) diagnostics.push('未授予站点访问权限，未开始扫描。');
       state.screen = 'gate';
       state.home = 'gate';
       render();
@@ -157,28 +171,34 @@ function demoScreen(): Screen {
 }
 
 async function handle(action: string, el: HTMLElement): Promise<void> {
+  const view = historyActive ? archive : state;
   try {
     absorbFields();
-    if (action !== 'test-key' && action !== 'feed' && action !== 'clear-history') state.notice = '';
+    if (action !== 'test-key' && action !== 'feed' && action !== 'clear-history') view.notice = '';
     switch (action) {
       case 'go-check':
-        if (!state.payload) return;
-        state.screen = 'check';
-        state.error = '';
+        if (!view.payload) return;
+        view.screen = 'check';
+        view.error = '';
         render();
         return;
       case 'go-detail':
-        if (!isClauseClass(el.dataset.cls) || !state.payload) return;
-        state.detailFrom = state.screen === 'check' ? 'check' : 'summary';
-        state.detailCls = el.dataset.cls;
-        state.screen = 'detail';
-        state.error = '';
+        if (!isClauseClass(el.dataset.cls) || !view.payload) return;
+        view.detailFrom = view.screen === 'check' ? 'check' : 'summary';
+        view.detailCls = el.dataset.cls;
+        view.screen = 'detail';
+        view.error = '';
         render();
         return;
       case 'back':
-        state.screen = state.screen === 'detail' && state.detailFrom === 'check' ? 'check' : homeScreen();
-        state.error = '';
+        view.screen = view.screen === 'detail' && view.detailFrom === 'check'
+          ? 'check'
+          : historyActive ? 'summary' : homeScreen();
+        view.error = '';
         render();
+        return;
+      case 'history-list':
+        await onTab('history');
         return;
       case 'tab':
         await onTab(el.dataset.tab);
@@ -226,8 +246,8 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
       case 'clear-history':
         if (!isDemo() && extensionReady()) await clearHistory();
         state.history = [];
-        state.notice = '已清掉本地档案';
-        state.screen = 'history';
+        await onTab('history');
+        archive.notice = '已清掉本地档案';
         render();
         return;
       case 'paste-focus': {
@@ -235,6 +255,9 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         box?.focus();
         return;
       }
+      case 'retry-agreement':
+        await selectAgreement(state.selectedAgreement);
+        return;
       case 'paste-submit':
         await submitPaste();
         return;
@@ -242,26 +265,40 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         await rememberFeedback(el.dataset.cls, el.dataset.vote);
         return;
       case 'open-history':
-        await openHistory(el.dataset.host ?? '');
+        await openHistory(el.dataset.host ?? '', el.dataset.docUrl ?? '');
         return;
       default:
         return;
     }
   } catch (error) {
     console.warn('[tiaokan]', error);
-    state.error = error instanceof Error ? error.message : '没有完成。';
-    if (state.screen === 'loading') state.screen = 'empty';
+    view.error = error instanceof Error ? error.message : '没有完成。';
+    if (view.screen === 'loading') view.screen = 'empty';
     render();
   }
 }
 
 async function onTab(tab: string | undefined): Promise<void> {
-  state.error = '';
-  state.notice = '';
+  const token = ++historyToken;
+  historyActive = tab === 'history';
   if (tab === 'history') {
-    if (!isDemo() && extensionReady()) state.history = await listHistory();
-    state.screen = 'history';
+    archive.payload = null;
+    archive.screen = 'history';
+    archive.error = '';
+    archive.notice = '';
     render();
+    if (!isDemo() && extensionReady()) {
+      try {
+        const history = await listHistory();
+        if (token !== historyToken) return;
+        state.history = history;
+      } catch (error) {
+        if (token !== historyToken) return;
+        console.warn('[tiaokan]', error);
+        archive.error = '无法读取本地档案。';
+      }
+      render();
+    }
     return;
   }
   if (tab === 'settings') {
@@ -313,14 +350,18 @@ async function runAnalyzeFromPage(): Promise<void> {
   state.screen = 'loading';
   state.error = '';
   state.notice = '';
+  state.agreements = [];
+  state.selectedAgreement = -1;
+  diagnostics.length = 0;
   render();
 
-  let links: string[] = [];
+  let links: AnchorLike[];
   try {
     links = await collectFromTab();
   } catch (error) {
     console.warn('[tiaokan]', error);
     if (token !== analyzeToken) return;
+    if (DEV_DIAGNOSTICS) diagnostics.push('备用链接扫描失败。');
     state.error = '读不到这页的链接。可以改用粘贴文本。';
     state.screen = 'empty';
     state.home = 'empty';
@@ -328,7 +369,8 @@ async function runAnalyzeFromPage(): Promise<void> {
     return;
   }
   if (token !== analyzeToken) return;
-  state.linkCount = links.length;
+  state.agreements = links;
+  scanDiagnosticCount = diagnostics.length;
   if (links.length === 0) {
     state.screen = 'empty';
     state.home = 'empty';
@@ -336,9 +378,42 @@ async function runAnalyzeFromPage(): Promise<void> {
     return;
   }
 
-  const response = await send({ type: 'ANALYZE', links, url: state.url, title: state.title });
+  await selectAgreement(0);
+}
+
+async function selectAgreement(index: number): Promise<void> {
+  const agreement = state.agreements[index];
+  if (!agreement) return;
+  const token = ++analyzeToken;
+  state.selectedAgreement = index;
+  state.payload = null;
+  state.error = '';
+  state.screen = 'loading';
+  state.home = 'loading';
+  diagnostics.length = scanDiagnosticCount;
+  render();
+
+  let response: unknown;
+  try {
+    response = await send({
+      type: 'ANALYZE', docUrl: agreement.href, url: state.url, title: state.title, diagnose: DEV_DIAGNOSTICS,
+    });
+  } catch (error) {
+    console.warn('[tiaokan]', error);
+    if (token !== analyzeToken) return;
+    if (DEV_DIAGNOSTICS) diagnostics.push('分析服务没有响应。');
+    showAnalysisError('无法连接解析服务。');
+    return;
+  }
   if (token !== analyzeToken) return;
-  await applyAnalyze(response, links.length);
+  applyAnalyze(response);
+}
+
+function showAnalysisError(message: string): void {
+  state.error = message;
+  state.screen = 'empty';
+  state.home = 'empty';
+  render();
 }
 
 async function submitPaste(): Promise<void> {
@@ -362,6 +437,8 @@ async function submitPaste(): Promise<void> {
     return;
   }
   const token = ++analyzeToken;
+  state.selectedAgreement = -1;
+  diagnostics.length = scanDiagnosticCount;
   state.screen = 'loading';
   state.error = '';
   render();
@@ -372,13 +449,24 @@ async function submitPaste(): Promise<void> {
     title: state.title || '粘贴文本',
   });
   if (token !== analyzeToken) return;
-  await applyAnalyze(response, state.linkCount);
+  applyAnalyze(response);
 }
 
-async function applyAnalyze(response: unknown, linkCount: number): Promise<void> {
+function applyAnalyze(response: unknown): void {
   const body = readRecord(response);
+  if (DEV_DIAGNOSTICS && body.cached === true) diagnostics.push('使用当前协议的缓存报告。');
   if (body.ok !== true) {
     const code = typeof body.error === 'string' ? body.error : '';
+    if (DEV_DIAGNOSTICS) {
+      diagnostics.push(`解析结果：${code || 'unknown'}`);
+      if (Array.isArray(body.attempts)) {
+        body.attempts.forEach((attempt) => {
+          const { fetch, render } = readRecord(attempt);
+          if (typeof fetch !== 'string') return;
+          diagnostics.push(`所选协议：直接读取 ${fetch}${typeof render === 'string' ? `；浏览器渲染 ${render}` : ''}`);
+        });
+      }
+    }
     state.error = analyzeError(code);
     state.screen = code === 'no-key' ? 'onboard' : 'empty';
     state.home = state.screen;
@@ -386,23 +474,12 @@ async function applyAnalyze(response: unknown, linkCount: number): Promise<void>
     return;
   }
 
-  const stored = await getLast(state.host);
-  const result = stored?.result ?? readResult(body.result);
-  if (!result) {
-    state.error = '结果没有写下来。可以再试一次。';
-    state.screen = 'empty';
-    render();
+  const payload = readPayload(body.payload);
+  if (!payload) {
+    showAnalysisError('结果没有写下来。可以再试一次。');
     return;
   }
-  state.linkCount = linkCount || state.linkCount;
-  state.payload = decorate(
-    stored ?? {
-      result,
-      docUrl: state.url,
-      docTitle: state.title,
-      contexts: {},
-    },
-  );
+  state.payload = decorate(payload);
   state.screen = 'summary';
   state.home = 'summary';
   state.error = '';
@@ -413,7 +490,6 @@ function decorate(payload: LastPayload): LastPayload {
   return {
     ...payload,
     serviceName: payload.serviceName || state.serviceName || payload.docTitle || '这页',
-    linkCount: payload.linkCount ?? (state.linkCount > 0 ? state.linkCount : undefined),
     contexts: payload.contexts ?? {},
   };
 }
@@ -452,7 +528,8 @@ async function testKey(): Promise<void> {
 async function rememberFeedback(cls: string | undefined, vote: string | undefined): Promise<void> {
   if (!isClauseClass(cls)) return;
   if (vote !== 'up' && vote !== 'down') return;
-  const id = `${state.payload?.result.docHash ?? 'none'}:${cls}`;
+  const view = historyActive ? archive : state;
+  const id = `${view.payload?.result.docHash ?? 'none'}:${cls}`;
   if (!isDemo() && extensionReady()) {
     const data = await chrome.storage.local.get(['feedback']);
     const map = readRecord(data.feedback);
@@ -462,33 +539,32 @@ async function rememberFeedback(cls: string | undefined, vote: string | undefine
     map[id] = vote === 'up' ? { up: up + 1, down } : { up, down: down + 1 };
     await chrome.storage.local.set({ feedback: map });
   }
-  state.notice = vote === 'up' ? '已记下：有用' : '已记下：判错了';
-  state.screen = 'detail';
+  view.notice = vote === 'up' ? '已记下：有用' : '已记下：判错了';
   render();
 }
 
-async function openHistory(host: string): Promise<void> {
-  if (!host) return;
-  state.linkCount = 0;
-  if (isDemo()) {
-    state.payload = { ...demoPayload(), serviceName: host, linkCount: undefined };
-    state.serviceName = host;
-    state.screen = 'summary';
+async function openHistory(host: string, docUrl: string): Promise<void> {
+  if (!host || !historyActive) return;
+  const token = ++historyToken;
+  let payload: LastPayload | null;
+  try {
+    payload = isDemo() ? demoPayload() : await getLast(host, docUrl);
+  } catch (error) {
+    if (token !== historyToken) return;
+    console.warn('[tiaokan]', error);
+    archive.error = '无法读取这份档案。';
     render();
     return;
   }
-  const payload = await getLast(host);
+  if (token !== historyToken) return;
   if (!payload) {
-    state.notice = '这份档案没有留下结果。';
-    state.screen = 'history';
+    archive.notice = '这份档案没有留下结果。';
     render();
     return;
   }
-  state.host = host;
-  state.serviceName = host;
-  state.payload = decorate({ ...payload, linkCount: undefined });
-  state.screen = 'summary';
-  state.home = 'summary';
+  archive.payload = { ...payload, serviceName: host };
+  archive.screen = 'summary';
+  archive.error = '';
   render();
 }
 
@@ -528,39 +604,57 @@ function render(): void {
   const body = document.getElementById('body');
   const foot = document.getElementById('foot');
   if (!body || !foot) return;
-  body.innerHTML = shellHtml();
-  const showFoot = state.screen === 'summary' || state.screen === 'check';
+  renderTemplate(shellHtml(), body);
+  const view = historyActive ? archive : state;
+  const showFoot = view.screen === 'summary' || view.screen === 'check';
   foot.hidden = !showFoot;
-  foot.innerHTML = showFoot ? footHtml() : '';
-  const tab = state.screen === 'history' ? 'history' : state.screen === 'settings' ? 'settings' : 'summary';
-  for (const node of document.querySelectorAll<HTMLElement>('.nav-item')) {
+  renderTemplate(showFoot ? footHtml(view.payload) : nothing, foot);
+  const tab = historyActive ? 'history' : state.screen === 'settings' ? 'settings' : 'summary';
+  document.querySelectorAll<HTMLElement>('.nav-item').forEach((node) => {
     node.classList.toggle('on', node.dataset.tab === tab);
-  }
+  });
   body.scrollTop = 0;
 }
 
-function shellHtml(): string {
-  const bits: string[] = [];
-  if (state.error) bits.push(`<p class="banner" role="alert">${escapeHtml(state.error)}</p>`);
-  if (state.notice) bits.push(`<p class="${noticeClass(state.notice)}" role="status">${escapeHtml(state.notice)}</p>`);
-  bits.push(screenHtml());
-  return bits.join('');
+function shellHtml(): TemplateResult {
+  const view = historyActive ? archive : state;
+  const showPicker = !historyActive && state.agreements.length > 0 && ['summary', 'check', 'detail', 'loading', 'empty'].includes(state.screen);
+  return html`
+    ${view.error ? html`<p class="banner" role="alert">${view.error}</p>` : nothing}
+    ${view.notice ? html`<p class="${noticeClass(view.notice)}" role="status">${view.notice}</p>` : nothing}
+    ${!historyActive && DEV_DIAGNOSTICS && diagnostics.length > 0
+      ? html`<details class="diagnostics"><summary>开发诊断</summary><pre>${diagnostics.join('\n')}</pre></details>`
+      : nothing}
+    ${showPicker ? agreementPicker() : nothing}
+    ${historyActive && view.screen === 'summary'
+      ? html`<button class="back" type="button" data-action="history-list">← 返回档案列表</button>`
+      : nothing}
+    ${screenHtml(view)}`;
 }
 
-function screenHtml(): string {
-  switch (state.screen) {
+function agreementPicker(): TemplateResult {
+  return html`<label class="agreement-picker" for="agreement-select">切换协议<select id="agreement-select" ?disabled=${state.screen === 'loading'}>
+    ${state.selectedAgreement < 0 ? html`<option value="" selected disabled>请选择</option>` : nothing}
+    ${state.agreements.map(({ text }, index) =>
+      html`<option value=${index} .selected=${live(index === state.selectedAgreement)}>${text.slice(0, 100) || `协议 ${index + 1}`}</option>`)}
+  </select></label>`;
+}
+
+function screenHtml(view: typeof archive): TemplateResult {
+  switch (view.screen) {
     case 'summary':
-      return state.payload ? summaryHtml(state.payload, state.settings) : gateHtml();
+      return view.payload ? summaryHtml(view.payload, state.settings) : gateHtml();
     case 'check':
-      return state.payload ? checkHtml(state.payload.result) : gateHtml();
+      return view.payload ? checkHtml(view.payload.result) : gateHtml();
     case 'detail':
-      return state.payload && state.detailCls
-        ? detailHtml(state.payload.result, state.detailCls, state.payload.contexts)
+      return view.payload && view.detailCls
+        ? detailHtml(view.payload.result, view.detailCls, view.payload.contexts)
         : gateHtml();
     case 'loading':
       return loadingHtml();
     case 'empty':
-      return emptyHtml();
+      return emptyHtml(state.error ? (state.selectedAgreement >= 0 ? '协议未能解析' : '未能完成解析') : undefined,
+        state.selectedAgreement >= 0);
     case 'onboard':
       return onboardHtml(state.settings);
     case 'history':
@@ -574,9 +668,9 @@ function screenHtml(): string {
   }
 }
 
-function gateHtml(): string {
-  const name = escapeHtml(state.serviceName || '这页');
-  return `<div class="center">
+function gateHtml(): TemplateResult {
+  const name = state.serviceName || '这页';
+  return html`<div class="center">
   <h3>开始读这页的协议</h3>
   <p class="gate-note"><b>${name}</b> · 注册页</p>
   <p>第一次解析会请求访问协议页面。拒绝的话可以改粘贴文本。</p>
@@ -584,10 +678,10 @@ function gateHtml(): string {
 </div>`;
 }
 
-function footHtml(): string {
-  const at = state.payload?.result.createdAt?.slice(0, 10) ?? '';
-  const label = at ? `本次解析 · ${at}` : '本次解析';
-  return `<span>${escapeHtml(label)}</span><span class="r">非法律意见</span>`;
+function footHtml(payload: LastPayload | null): TemplateResult {
+  const at = payload?.result.createdAt?.slice(0, 10) ?? '';
+  const label = [historyActive ? '历史解析' : '本次解析', at].filter(Boolean).join(' · ');
+  return html`<span>${label}</span><span class="r">非法律意见</span>`;
 }
 
 function noticeClass(text: string): string {
@@ -624,18 +718,46 @@ async function requestHostPermission(): Promise<boolean> {
   }
 }
 
-async function collectFromTab(): Promise<string[]> {
-  if (state.tabId == null || !extensionReady()) return [];
+async function collectFromTab(): Promise<AnchorLike[]> {
+  const tabId = state.tabId;
+  if (tabId == null || !extensionReady()) throw new Error('No active extension tab');
+  try {
+    const response = readRecord(await chrome.tabs.sendMessage(tabId, { type: 'COLLECT_LINKS' }, { frameId: 0 }));
+    if (response.ok === true && Array.isArray(response.links)) {
+      const links = readAnchors(response.links).filter(({ href }) => /^https?:\/\//i.test(href));
+      if (DEV_DIAGNOSTICS) {
+        const tier = response.tier === 'T0' || response.tier === 'T1' || response.tier === 'T2' ? response.tier : '无';
+        const source = response.source === 'site-adapter' ? '站点适配识别协议'
+          : response.source === 'js-probe' ? '页面脚本探测 JS 协议' : '页面脚本扫描普通链接';
+        diagnostics.push(`识别层级：${tier}`, `${source}：${links.length} 条链接`);
+        const scan = readRecord(response.scan);
+        if (typeof scan.candidates === 'number' && typeof scan.unresolved === 'number' &&
+          typeof scan.consentCandidates === 'number') {
+          diagnostics.push(`无地址候选：${scan.candidates} 个（同意区命名命中 ${scan.consentCandidates} 个）；未解析地址：${scan.unresolved} 个`);
+          if (links.length === 0) {
+            diagnostics.push(scan.candidates > 0 ? '找到了协议入口，但未解析出地址。' : '未找到协议链接或候选入口。');
+          }
+        }
+      }
+      return links;
+    }
+    if (DEV_DIAGNOSTICS) diagnostics.push('页面脚本未能收集链接，改用备用扫描。');
+  } catch (error) {
+    console.warn('[tiaokan] COLLECT_LINKS', error);
+    if (DEV_DIAGNOSTICS) diagnostics.push('页面脚本未响应，改用备用扫描。');
+  }
   const [injected] = await chrome.scripting.executeScript({
-    target: { tabId: state.tabId },
+    target: { tabId },
     func: collectAnchorsInPage,
   });
-  return pickLegalLinks(readAnchors(injected?.result));
+  const links = pickLegalAnchors(readAnchors(injected?.result));
+  if (DEV_DIAGNOSTICS) diagnostics.push(`备用扫描（仅普通链接）：${links.length} 条链接`);
+  return links;
 }
 
-async function getLast(host: string): Promise<LastPayload | null> {
+async function getLast(host: string, docUrl: string): Promise<LastPayload | null> {
   if (!host || !extensionReady()) return null;
-  const response = await send({ type: 'GET_LAST', host });
+  const response = await send({ type: 'GET_LAST', host, docUrl });
   const body = readRecord(response);
   if (body.ok !== true) return null;
   return readPayload(body.payload);
@@ -655,7 +777,6 @@ function readPayload(value: unknown): LastPayload | null {
     docTitle: typeof raw.docTitle === 'string' ? raw.docTitle : '',
     contexts: readContexts(raw.contexts),
     serviceName: typeof raw.serviceName === 'string' ? raw.serviceName : undefined,
-    linkCount: typeof raw.linkCount === 'number' ? raw.linkCount : undefined,
   };
 }
 
@@ -700,10 +821,10 @@ function hostOf(url: string): string {
 
 /** executeScript 会把函数体序列化进页面，不能引用本模块的绑定。 */
 function collectAnchorsInPage(): { text: string; href: string }[] {
-  return [...document.querySelectorAll('a')].map((anchor) => ({
-    text: (anchor.textContent || '').trim(),
-    href: anchor instanceof HTMLAnchorElement ? anchor.href : '',
-  }));
+  return Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'), (anchor) => {
+    const raw = anchor.getAttribute('href')?.trim();
+    return { text: anchor.textContent?.trim() ?? '', href: raw && !raw.startsWith('#') ? anchor.href : '' };
+  });
 }
 
 boot();

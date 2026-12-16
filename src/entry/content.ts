@@ -1,8 +1,9 @@
+import { html, render } from 'lit-html';
+import { createAgreementCollector } from '../adapters/collectAgreements';
 import { detectTier, type PageFacts, type Tier } from '../adapters/detect';
-import { pickLegalLinks, type AnchorLike } from '../adapters/legalLinks';
 import { PILL_CSS, pillHtml } from '../adapters/pill';
 import { loadSettings } from '../storage/settings';
-import { dismissHost, markPillShown, shouldShowPill } from '../storage/pillState';
+import { dismissHost, shouldShowPill } from '../storage/pillState';
 
 /**
  * Content script。消息契约（background 在 Task 12 实现）：
@@ -23,32 +24,20 @@ const CONSENT =
 const AUTH_WORDS =
   /登录|登陆|注册|创建账号|立即注册|sign\s*in|log\s*in|sign\s*up|signup|register|create\s+account|join\s+(now|us)/i;
 const MARK = '__tiaokanContentV1';
-/** 协议名文案（弹窗里常见 <span>用户协议</span> 这类无 href 的节点）。 */
-const LEGAL_NODE =
-  /用户协议|用户使用协议|服务协议|服务条款|使用协议|隐私政策|隐私保护指引|隐私权政策|隐私协议|个人信息保护|terms of service|privacy policy|terms and conditions|user agreement/i;
-const PROBE_WAIT_MS = 80;
-const PROBE_COOLDOWN_MS = 2000;
-
-interface CollectResponse {
+type CollectResponse = Awaited<ReturnType<typeof resolveLinks>> & {
   ok: true;
-  links: string[];
   title: string;
   url: string;
   tier: Tier | null;
-}
+};
 
 let epoch = 0;
 let badgeOn = false;
-let activeHost: string | null = null;
 let pillRoot: HTMLElement | null = null;
 let hintTimer = 0;
 let rescanTimer = 0;
 const suppressed = new Set<string>();
-const probeCache: { href: string; links: string[]; at: number } = { href: '', links: [], at: 0 };
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
+const resolveLinks = createAgreementCollector(document, isVisible);
 
 function pageHost(): string {
   return location.hostname;
@@ -144,15 +133,6 @@ function collectFacts(): PageFacts {
   };
 }
 
-function collectAnchors(): AnchorLike[] {
-  const links: AnchorLike[] = [];
-  for (const node of document.querySelectorAll('a[href]')) {
-    if (!(node instanceof HTMLAnchorElement)) continue;
-    links.push({ text: node.textContent ?? '', href: node.href });
-  }
-  return links;
-}
-
 let domObserver: MutationObserver | null = null;
 let dead = false;
 
@@ -183,7 +163,6 @@ function teardown(): void {
   window.clearTimeout(hintTimer);
   removePill();
   badgeOn = false;
-  activeHost = null;
 }
 
 /** 统一收口：context invalidated 就收摊，其余才打 console.warn。 */
@@ -233,8 +212,12 @@ function removePill(): void {
 }
 
 function setCount(count: number): void {
-  const node = pillRoot?.shadowRoot?.querySelector('[data-count]');
-  if (node) node.textContent = `· ${count} 份协议`;
+  const stack = pillRoot?.shadowRoot?.querySelector('.stack');
+  if (stack instanceof HTMLElement) renderPill(stack, count);
+}
+
+function renderPill(stack: HTMLElement, count: number): void {
+  render(html`${pillHtml(count)}<p class="hint" role="status" hidden>${HINT_TEXT}</p>`, stack);
 }
 
 function showHint(): void {
@@ -266,7 +249,6 @@ function onPillClick(host: string): void {
 function onDismiss(host: string): void {
   suppressed.add(host);
   epoch += 1;
-  activeHost = null;
   removePill();
   void dismissHost(host).catch((error) => {
     reportError(error);
@@ -306,7 +288,7 @@ function mountPill(host: string, count: number): void {
 
   const stack = document.createElement('div');
   stack.className = 'stack';
-  stack.innerHTML = `${pillHtml(count)}<p class="hint" role="status" hidden>${HINT_TEXT}</p>`;
+  renderPill(stack, count);
   shadow.append(stack);
 
   const pill = stack.querySelector('.pill');
@@ -334,96 +316,8 @@ function mountPill(host: string, count: number): void {
   pillRoot = root;
 }
 
-/**
- * 找「像协议名、但没有 href」的可点节点：只认认证表单容器里（往上 6 层内有 input）的可见节点，
- * 取最内层的那个，避免点到整块协议说明容器。
- */
-function findLegalTextNodes(): HTMLElement[] {
-  const out: HTMLElement[] = [];
-  for (const node of document.querySelectorAll<HTMLElement>('span, div, button, p, label')) {
-    if (node.closest('[data-tiaokan-pill]')) continue;
-    if (node.querySelector('input, textarea, select')) continue;
-    const text = (node.textContent ?? '').trim();
-    if (!text || text.length > 60 || !LEGAL_NODE.test(text)) continue;
-    if (!isVisible(node)) continue;
-    const hasMatchingChild = Array.from(node.children).some((child) => LEGAL_NODE.test((child.textContent ?? '').trim()));
-    if (hasMatchingChild) continue;
-    let ancestor: HTMLElement | null = node.parentElement;
-    let insideForm = false;
-    for (let depth = 0; depth < 6 && ancestor; depth++) {
-      if (ancestor.querySelector('input')) {
-        insideForm = true;
-        break;
-      }
-      ancestor = ancestor.parentElement;
-    }
-    if (!insideForm) continue;
-    out.push(node);
-    if (out.length >= 6) break;
-  }
-  return out;
-}
-
-/**
- * 探测无 href 的协议节点：MAIN 世界的 content-main.ts 钩住了 window.open，会把地址写进
- * documentElement.dataset.tiaokanOpened。这里设 dataset.tiaokanSuppressOpen='1' 后派发一次 click，
- * 读回地址再清掉标记（所以真实浏览器里不会弹新窗口；页面若用 location 跳转则拦不住，见 README 已知限制）。
- */
-async function probeOpenLinks(): Promise<string[]> {
-  const href = location.href;
-  if (probeCache.href === href) {
-    if (probeCache.links.length > 0) return probeCache.links;
-    if (probeCache.at > 0 && Date.now() - probeCache.at < PROBE_COOLDOWN_MS) return [];
-  }
-  const nodes = findLegalTextNodes();
-  if (nodes.length === 0) {
-    probeCache.href = href;
-    probeCache.links = [];
-    probeCache.at = 0;
-    return [];
-  }
-  const found: string[] = [];
-  const root = document.documentElement;
-  for (const node of nodes.slice(0, 4)) {
-    delete root.dataset.tiaokanOpened;
-    root.dataset.tiaokanSuppressOpen = '1';
-    try {
-      node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-    } catch {
-      /* ignore */
-    }
-    await sleep(PROBE_WAIT_MS);
-    const raw = root.dataset.tiaokanOpened;
-    delete root.dataset.tiaokanSuppressOpen;
-    delete root.dataset.tiaokanOpened;
-    if (!raw) continue;
-    try {
-      const abs = new URL(raw, location.href).href;
-      if (/^https?:/.test(abs) && !found.includes(abs)) found.push(abs);
-    } catch {
-      /* ignore */
-    }
-  }
-  probeCache.href = href;
-  probeCache.links = found;
-  probeCache.at = Date.now();
-  return found;
-}
-
-/** 先看页面锚点；一条都没有时再探测弹窗里「span + JS」型协议节点。 */
-async function resolveLinks(): Promise<string[]> {
-  const anchored = pickLegalLinks(collectAnchors());
-  if (anchored.length > 0) return anchored;
-  return probeOpenLinks();
-}
-
 function isAuthTier(tier: Tier | null): boolean {
   return tier === 'T0' || tier === 'T1';
-}
-
-function leavePill(): void {
-  activeHost = null;
-  removePill();
 }
 
 async function syncPill(token: number): Promise<void> {
@@ -432,58 +326,41 @@ async function syncPill(token: number): Promise<void> {
   const stillAuth = () => token === epoch && isAuthTier(detectTier(collectFacts()));
 
   if (!isAuthTier(detectTier(collectFacts()))) {
-    leavePill();
+    removePill();
     return;
   }
 
   const settings = await loadSettings();
   if (!stillAuth()) {
-    if (token === epoch) leavePill();
+    if (token === epoch) removePill();
     return;
   }
   if (!settings.autoPill || suppressed.has(host)) {
-    leavePill();
+    removePill();
     return;
   }
 
-  const links = await resolveLinks();
+  const { links } = await resolveLinks(true);
   if (!stillAuth()) {
-    if (token === epoch) leavePill();
+    if (token === epoch) removePill();
     return;
   }
   if (links.length === 0) {
-    leavePill();
+    removePill();
     return;
   }
-  if (activeHost === host && pillRoot?.isConnected) {
+  if (pillRoot?.isConnected) {
     setCount(links.length);
     return;
   }
 
-  const resume = activeHost === host;
-  if (!resume) {
-    const allowed = await shouldShowPill(host);
-    if (!stillAuth()) {
-      if (token === epoch) leavePill();
-      return;
-    }
-    if (suppressed.has(host) || !allowed) return;
-  }
-
-  const count = links.length;
-  if (!stillAuth() || count === 0) {
-    if (token === epoch) leavePill();
+  const allowed = await shouldShowPill(host);
+  if (!stillAuth()) {
+    if (token === epoch) removePill();
     return;
   }
-
-  mountPill(host, count);
-  activeHost = host;
-  if (resume) return;
-  try {
-    await markPillShown(host);
-  } catch (error) {
-    reportError(error);
-  }
+  if (!allowed) return;
+  mountPill(host, links.length);
 }
 
 function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void): boolean | undefined {
@@ -495,18 +372,18 @@ function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, send
   if ((message as { type?: unknown }).type !== 'COLLECT_LINKS') return;
   void (async () => {
     try {
-      const links = await resolveLinks();
+      const tier = detectTier(collectFacts());
       sendResponse({
+        ...await resolveLinks(isAuthTier(tier)),
         ok: true,
-        links,
         title: document.title,
         url: location.href,
-        tier: detectTier(collectFacts()),
+        tier,
       } satisfies CollectResponse);
     } catch (error) {
       reportError(error);
       try {
-        sendResponse({ ok: false } as unknown as CollectResponse);
+        sendResponse({ ok: false });
       } catch {
         /* 端口已断，忽略 */
       }
@@ -568,7 +445,7 @@ function observeDom(): void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open'],
+    attributeFilter: ['id', 'class', 'href', 'style', 'hidden', 'aria-hidden', 'open'],
   });
   domObserver = observer;
 }

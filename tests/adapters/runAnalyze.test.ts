@@ -120,6 +120,24 @@ describe('analyzeLinks', () => {
     expect(outcome).toEqual({ ok: false, error: 'no-docs' });
   });
 
+  it('reports safe per-link failure reasons in diagnostics', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      if (urlOf(input) === SHORT_URL) return page('Missing', '', 404);
+      throw new Error('Network failed for a private URL');
+    };
+    const renderImpl = async () => ({ ok: false, reason: 'too-short' });
+    await expect(analyzeLinks([SHORT_URL, LONG_URL], {
+      llm: silentLlm(), fetchImpl, renderImpl, diagnose: true,
+    })).resolves.toEqual({
+      ok: false,
+      error: 'no-docs',
+      attempts: [
+        { fetch: 'http-404', render: 'too-short' },
+        { fetch: 'network', render: 'too-short' },
+      ],
+    });
+  });
+
   it('maps a total analyze failure to no-llm', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

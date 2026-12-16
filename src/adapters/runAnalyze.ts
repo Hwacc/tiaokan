@@ -10,6 +10,12 @@ export interface AnalyzeLinksDeps {
   fetchImpl?: typeof fetch;
   /** fetch 拿不到正文（JS 壳页 / SPA）时的兜底：真浏览器渲染后再读文本。 */
   renderImpl?: (url: string) => Promise<FetchDocResult>;
+  diagnose?: boolean;
+}
+
+interface DocReadFailure {
+  fetch: string;
+  render?: string;
 }
 
 export type AnalyzeLinkOutcome =
@@ -22,7 +28,8 @@ export type AnalyzeLinkOutcome =
       /** 送进 analyze 的正文。background 用它算 contexts，避免再抓一次。 */
       text: string;
     }
-  | { ok: false; error: 'no-docs' | 'no-llm' };
+  | { ok: false; error: 'no-docs'; attempts?: DocReadFailure[] }
+  | { ok: false; error: 'no-llm' };
 
 const MAX_LINKS = 3;
 const FETCH_CONCURRENCY = 2;
@@ -34,14 +41,19 @@ interface FetchedDoc {
   text: string;
 }
 
+type DocRead = { doc: FetchedDoc } | { failure: DocReadFailure };
+
 /** 最多抓 3 条，并发 2。成功的里面取正文最长的一份做主文档。 */
 export async function analyzeLinks(links: string[], deps: AnalyzeLinksDeps): Promise<AnalyzeLinkOutcome> {
   const targets = links.slice(0, MAX_LINKS);
   if (targets.length === 0) return { ok: false, error: 'no-docs' };
 
   const fetched = await mapLimit(targets, FETCH_CONCURRENCY, (url) => fetchOne(url, deps));
-  const best = longest(fetched);
-  if (!best) return { ok: false, error: 'no-docs' };
+  const best = longest(fetched.flatMap((item) => 'doc' in item ? [item.doc] : []));
+  if (!best) {
+    const attempts = fetched.flatMap((item) => 'failure' in item ? [item.failure] : []);
+    return deps.diagnose ? { ok: false, error: 'no-docs', attempts } : { ok: false, error: 'no-docs' };
+  }
 
   return runAnalyze(
     { url: best.url, title: best.title, text: best.text, source: 'fetch' },
@@ -93,23 +105,32 @@ async function runAnalyze(doc: RawDoc, deps: AnalyzeLinksDeps, linkCount: number
   }
 }
 
-async function fetchOne(url: string, deps: AnalyzeLinksDeps): Promise<FetchedDoc | null> {
+async function fetchOne(url: string, deps: AnalyzeLinksDeps): Promise<DocRead> {
   const hit = deps.fetchImpl ? await fetchDoc(url, deps.fetchImpl) : await fetchDoc(url);
   if (hit.ok && hit.text) {
     const title = hit.title?.trim() || url;
-    return { url, title, text: hit.text };
+    return { doc: { url, title, text: hit.text } };
   }
-  if (!deps.renderImpl) return null;
+  const failure: DocReadFailure = { fetch: readFailure(hit.reason) };
+  if (!deps.renderImpl) return { failure };
   const rendered = await deps.renderImpl(url);
-  if (!rendered.ok || !rendered.text) return null;
+  if (!rendered.ok || !rendered.text) return { failure: { ...failure, render: readFailure(rendered.reason) } };
   const title = rendered.title?.trim() || url;
-  return { url, title, text: rendered.text };
+  return { doc: { url, title, text: rendered.text } };
 }
 
-function longest(docs: Array<FetchedDoc | null>): FetchedDoc | null {
+function readFailure(reason: string | undefined): string {
+  if (!reason) return 'unavailable';
+  if (/^http-\d{3}$/.test(reason)) return reason;
+  if (reason === 'timeout' || reason === 'non-html' || reason === 'too-short' || reason === 'no-tab') return reason;
+  if (reason.startsWith('network:')) return 'network';
+  if (reason.startsWith('render:')) return 'render-error';
+  return 'unavailable';
+}
+
+function longest(docs: FetchedDoc[]): FetchedDoc | null {
   let best: FetchedDoc | null = null;
   for (const doc of docs) {
-    if (!doc) continue;
     if (!best || doc.text.length > best.text.length) best = doc;
   }
   return best;

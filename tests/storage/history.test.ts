@@ -62,6 +62,17 @@ describe('history', () => {
     expect(listed.some((item) => item.docHash === 'hash-4')).toBe(false);
   });
 
+  it('keeps separate entries for different agreement URLs even if their text matches', async () => {
+    const area = createMockArea();
+    const terms = entry(1, { docUrl: 'https://h1.example/terms', docTitle: 'Terms' });
+    const privacy = { ...terms, docUrl: 'https://h1.example/privacy', docTitle: 'Privacy' };
+    await addHistory(terms, area);
+    await addHistory(privacy, area);
+    const revised = { ...terms, docHash: 'revised' };
+    await addHistory(revised, area);
+    expect(await listHistory(area)).toEqual([revised, privacy]);
+  });
+
   it('clears every entry', async () => {
     const area = createMockArea();
     await addHistory(entry(1), area);

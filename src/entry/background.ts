@@ -10,6 +10,7 @@ import {
 } from '../adapters/runAnalyze';
 import type { Result } from '../core/types';
 import { createLlmCall } from '../llm/openaiCompat';
+import type { LastPayload } from '../popup/payload';
 import { addHistory, type HistoryEntry } from '../storage/history';
 import { loadSettings, type Settings } from '../storage/settings';
 
@@ -23,8 +24,12 @@ interface PageAnchors {
 }
 
 type AnalyzeResponse =
-  | { ok: true; result: Result }
-  | { ok: false; error: 'no-key' | 'no-docs' | 'no-llm' };
+  | { ok: true; payload: LastPayload }
+  | Extract<AnalyzeLinkOutcome, { ok: false }>
+  | { ok: false; error: 'no-key' };
+
+type PageAnalysisResponse = AnalyzeResponse | { ok: true; payload: unknown; cached: true };
+const pendingAnalyses = new Map<string, Promise<PageAnalysisResponse>>();
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create(
@@ -96,13 +101,13 @@ async function readThisPage(tabId: number): Promise<void> {
     console.warn('[tiaokan]', error);
   }
 
-  const links = collected ? pickLegalLinks(collected.anchors) : [];
-  if (!collected || links.length === 0) {
+  const docUrl = collected && pickLegalLinks(collected.anchors)[0];
+  if (!collected || !docUrl) {
     await markNoAgreement(tabId);
     return;
   }
 
-  const outcome = await analyzePage(links, { url: collected.url, title: collected.title });
+  const outcome = await analyzePage(docUrl, { url: collected.url, title: collected.title });
   if (!outcome.ok) console.warn('[tiaokan]', outcome.error);
 }
 
@@ -119,18 +124,21 @@ async function onMessage(message: unknown, sender: chrome.runtime.MessageSender)
       return openPopup();
     case 'PILL_DISMISSED':
       return { ok: true };
-    case 'ANALYZE':
-      return analyzePage(readLinks(body.links), {
+    case 'ANALYZE': {
+      const docUrl = readString(body.docUrl);
+      if (!/^https?:\/\//i.test(docUrl)) return { ok: false, error: 'no-docs' };
+      return reusePageAnalysis(docUrl, {
         url: readString(body.url),
         title: readString(body.title),
-      });
+      }, import.meta.env.MODE === 'development' && body.diagnose === true);
+    }
     case 'ANALYZE_TEXT':
       return analyzePasted(readString(body.text), {
         url: readString(body.url),
         title: readString(body.title),
       });
     case 'GET_LAST':
-      return readLast(readString(body.host));
+      return readLast(readString(body.host), readString(body.docUrl));
     default:
       return { ok: false };
   }
@@ -158,12 +166,33 @@ async function openPopup(): Promise<{ ok: boolean }> {
 }
 
 async function analyzePage(
-  links: string[],
+  docUrl: string,
   page: { url: string; title: string },
+  diagnose = false,
 ): Promise<AnalyzeResponse> {
   const ready = await readyDeps();
   if (!ready.ok) return ready;
-  return storeOutcome(page, await analyzeLinks(links, ready.deps));
+  const outcome = await analyzeLinks([docUrl], { ...ready.deps, diagnose });
+  return storeOutcome(page, outcome, docUrl);
+}
+
+function reusePageAnalysis(
+  docUrl: string,
+  page: { url: string; title: string },
+  diagnose: boolean,
+): Promise<PageAnalysisResponse> {
+  const host = hostOf(page.url);
+  const key = reportKey(host, docUrl);
+  const pending = pendingAnalyses.get(key);
+  if (pending) return pending;
+
+  const task = (async (): Promise<PageAnalysisResponse> => {
+    const cached = await readLast(host, docUrl);
+    if (cached.ok) return { ...cached, cached: true };
+    return analyzePage(docUrl, page, diagnose);
+  })().finally(() => pendingAnalyses.delete(key));
+  pendingAnalyses.set(key, task);
+  return task;
 }
 
 async function analyzePasted(
@@ -197,27 +226,33 @@ function depsFrom(settings: Settings): AnalyzeLinksDeps {
 async function storeOutcome(
   page: { url: string; title: string },
   outcome: AnalyzeLinkOutcome,
+  docUrl?: string,
 ): Promise<AnalyzeResponse> {
   if (!outcome.ok) return outcome;
   const host = hostOf(page.url);
-  const contexts = buildContexts(outcome.result, outcome.text);
-  await chrome.storage.local.set({
-    [`last:${host}`]: {
-      result: outcome.result,
-      docUrl: outcome.docUrl,
-      docTitle: outcome.docTitle,
-      contexts,
-    },
-  });
-  await addHistory(historyEntry(host, page, outcome.result));
-  return { ok: true, result: outcome.result };
+  const payload: LastPayload = {
+    result: outcome.result,
+    docUrl: outcome.docUrl,
+    docTitle: outcome.docTitle,
+    contexts: buildContexts(outcome.result, outcome.text),
+  };
+  await chrome.storage.local.set(docUrl
+    ? { [reportKey(host, docUrl)]: payload, [`last:${host}`]: payload }
+    : { [`last:${host}`]: payload });
+  await addHistory({ ...historyEntry(host, page, outcome.result), docUrl, docTitle: outcome.docTitle });
+  return { ok: true, payload };
 }
 
-async function readLast(host: string): Promise<{ ok: true; payload: unknown } | { ok: false }> {
+function reportKey(host: string, docUrl: string): string {
+  return `report:${host}:${docUrl}`;
+}
+
+async function readLast(host: string, docUrl: string): Promise<{ ok: true; payload: unknown } | { ok: false }> {
   if (!host) return { ok: false };
   const key = `last:${host}`;
-  const data = await chrome.storage.local.get([key]);
-  const payload = data[key];
+  const report = docUrl ? reportKey(host, docUrl) : key;
+  const data = await chrome.storage.local.get([report]);
+  const payload = data[report];
   if (payload == null) return { ok: false };
   return { ok: true, payload };
 }
@@ -263,11 +298,6 @@ function hostOf(url: string): string {
     // 不是绝对地址时用原文做 key。
   }
   return url || 'unknown';
-}
-
-function readLinks(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function readString(value: unknown): string {

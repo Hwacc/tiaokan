@@ -35,14 +35,15 @@ fs.writeFileSync(path.join(fixtures, 'modal.html'), `<!doctype html><html><head>
 <button>登录</button></div>
 <script>
 document.getElementById('open').onclick=function(){document.getElementById('modal').style.display='block';};
-document.getElementById('tos').onclick=function(){window.open('/privacy.html','_blank');};
-document.getElementById('pp').onclick=function(){window.open('/privacy.html','_blank');};
+document.getElementById('tos').onclick=function(){window.open('/fixture-terms.html','_blank');};
+document.getElementById('pp').onclick=function(){window.open('/fixture-policy.html','_blank');};
 </script></body></html>`);
 const longText = '本隐私政策说明我们如何收集、使用、保存和保护您的个人信息。'.repeat(40);
 fs.writeFileSync(path.join(fixtures, 'privacy.html'), `<!doctype html><html><head><meta charset="utf-8"><title>隐私政策 - 示例网</title></head>
 <body><h1>隐私政策</h1><p>${longText}</p><p>${longText}</p></body></html>`);
 fs.writeFileSync(path.join(fixtures, 'article.html'), `<!doctype html><html><head><meta charset="utf-8"><title>一篇普通文章</title></head>
 <body><h1>如何煮一杯好咖啡</h1><p>咖啡豆要新鲜研磨。</p></body></html>`);
+fs.writeFileSync(path.join(fixtures, 'fixture-policy.html'), `<!doctype html><meta charset="utf-8"><title>隐私政策样例</title><p>${'PRIVACY-FIXTURE '.repeat(20)}</p>`);
 
 fs.cpSync(dist, testDist, { recursive: true });
 const manifest = JSON.parse(fs.readFileSync(path.join(testDist, 'manifest.json'), 'utf8'));
@@ -50,8 +51,23 @@ delete manifest.optional_host_permissions;
 manifest.host_permissions = ['*://*/*'];
 fs.writeFileSync(path.join(testDist, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
-const server = http.createServer((req, res) => {
-  const file = path.join(fixtures, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+const prompts = [];
+const requestedDocs = [];
+const termsResponse = Promise.withResolvers();
+const server = http.createServer(async (req, res) => {
+  const pathname = new URL(req.url, 'http://x').pathname;
+  if (pathname === '/chat/completions' && req.method === 'POST') {
+    let data = '';
+    for await (const chunk of req) data += chunk;
+    const prompt = JSON.parse(data).messages.find(({ role }) => role === 'user').content;
+    prompts.push(prompt);
+    if (prompt.includes('TERMS-FIXTURE')) await termsResponse.promise;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: '{"findings":[]}' } }] }));
+    return;
+  }
+  if (pathname.startsWith('/fixture-')) requestedDocs.push(pathname);
+  const file = path.join(fixtures, decodeURIComponent(pathname));
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -89,6 +105,10 @@ async function connect(url, onEvent) {
   const ws = new WebSocket(url);
   let seq = 0;
   const pending = new Map();
+  ws.onclose = () => {
+    for (const complete of pending.values()) complete({ error: { message: 'CDP connection closed' } });
+    pending.clear();
+  };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
@@ -96,6 +116,10 @@ async function connect(url, onEvent) {
   };
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const send = (method, params = {}) => new Promise((resolve) => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      resolve({ error: { message: 'CDP connection is not open' } });
+      return;
+    }
     const id = ++seq;
     pending.set(id, resolve);
     ws.send(JSON.stringify({ id, method, params }));
@@ -170,6 +194,8 @@ const loginPill = await waitFor(async () => {
   return t && t.includes('条看') ? t : null;
 });
 check('login.html 出 pill', Boolean(loginPill), loginPill?.slice(0, 60) ?? 'null');
+await nav(`${base}/login.html`);
+check('同站重访仍出 pill', Boolean(await waitFor(() => evalJs(PILL))));
 
 // 2) 文章页 → 无 pill
 await nav(`${base}/article.html`, 3000);
@@ -182,8 +208,8 @@ const badge = await readBadge('privacy.html');
 check('privacy.html 无 pill', privacyPill === null);
 check('privacy.html 角标 = 1', badge === '1', String(badge));
 
-// 4) 弹窗型登录：点之前无、点之后有（换 hostname 避开同站 24h 频控）
-await nav(`http://localhost:${port}/modal.html`, 2500);
+// 4) 弹窗型登录：点之前无、点之后有
+await nav(`${base}/modal.html`, 2500);
 const before = await evalJs(PILL);
 await evalJs(`document.getElementById('open').click()`);
 const modalPill = await waitFor(async () => {
@@ -191,8 +217,113 @@ const modalPill = await waitFor(async () => {
   return t && t.includes('条看') ? t : null;
 });
 check('modal 点击前无 pill', before === null);
-check('modal 点击后出 pill（span+window.open 协议节点，探测点击得出链接）', Boolean(modalPill), modalPill?.slice(0, 60) ?? 'null');
+check('modal 点击后出 pill（两条 span+window.open 协议）', Boolean(modalPill?.includes('2 份协议')), modalPill?.slice(0, 60) ?? 'null');
 check('探测点击没有真的开新标签', (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).filter((t) => t.type === 'page').length === 1);
+await evalJs(`document.getElementById('modal').style.display = 'none'`);
+check('收起登录弹窗后移除 pill', Boolean(await waitFor(async () => (await evalJs(PILL)) === null)));
+await evalJs(`document.getElementById('open').click()`);
+check('重开登录弹窗后恢复 pill', Boolean(await waitFor(() => evalJs(PILL))));
+
+const debugTargets = () => fetch(`http://127.0.0.1:${debugPort}/json/list`).then((res) => res.json());
+const findLivePopup = () => waitFor(async () => (await debugTargets()).find((target) =>
+  target.url === `chrome-extension://${extId}/popup/index.html`));
+const workerTarget = (await debugTargets()).find((target) => target.type === 'service_worker' && target.url.includes(extId));
+if (workerTarget) {
+  const worker = await connect(workerTarget.webSocketDebuggerUrl);
+  const opened = await worker.send('Runtime.evaluate', {
+    expression: `(async () => {
+      await chrome.storage.local.set({settings: {apiKey: 'fixture', baseUrl: ${JSON.stringify(base)}}});
+      await chrome.action.openPopup();
+    })()`,
+    awaitPromise: true,
+  });
+  worker.ws.close();
+  let liveTarget = await findLivePopup();
+  if (liveTarget) {
+    let livePopup = await connect(liveTarget.webSocketDebuggerUrl);
+    const evalPopup = async (expression) => (await livePopup.send('Runtime.evaluate', {
+      expression, returnByValue: true,
+    })).result?.result?.value;
+    const diagnostics = await waitFor(async () => {
+      const state = await evalPopup(`({heading: document.querySelector('#body h3')?.textContent,
+        details: document.querySelector('.diagnostics pre')?.textContent})`);
+      return state?.heading ? state : null;
+    }, 14000);
+    check('面板默认只读取首份协议，失败时仍提供切换', Boolean(
+      diagnostics?.heading === '协议未能解析' &&
+      diagnostics.details?.includes('页面脚本探测 JS 协议：2 条链接') &&
+      diagnostics.details.includes('http-404') &&
+      !requestedDocs.includes('/fixture-policy.html') &&
+      await evalPopup(`document.querySelectorAll('#agreement-select option').length === 2`)
+    ), diagnostics?.details?.replaceAll('\n', ' | '));
+    const select = (index) => evalPopup(`(() => {
+      const select = document.querySelector('#agreement-select');
+      select.value = ${JSON.stringify(String(index))};
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const showsDoc = (title) => waitFor(() => evalPopup(
+      `Boolean(document.querySelector('.verdict') && document.querySelector('.docs').textContent.includes(${JSON.stringify(title)}))`,
+    ));
+    await select(1);
+    check('切换后独立解析隐私政策', Boolean(await showsDoc('隐私政策样例')) &&
+      prompts.length === 1 && prompts[0].includes('PRIVACY-FIXTURE'));
+    fs.writeFileSync(path.join(fixtures, 'fixture-terms.html'), `<!doctype html><meta charset="utf-8"><title>用户协议样例</title><p>${'TERMS-FIXTURE '.repeat(20)}</p>`);
+    await select(0);
+    const started = await waitFor(() => prompts[1]?.includes('TERMS-FIXTURE'));
+    try {
+      livePopup.ws.close();
+      await browser.send('Target.closeTarget', { targetId: liveTarget.id });
+      const { result } = await browser.send('Target.createTarget', {
+        url: `chrome-extension://${extId}/popup/index.html`, background: true,
+      });
+      liveTarget = await waitFor(async () => (await debugTargets()).find((target) => target.id === result?.targetId));
+      if (liveTarget) {
+        livePopup = await connect(liveTarget.webSocketDebuggerUrl);
+        const loading = await waitFor(() => evalPopup(`Boolean(document.querySelector('#agreement-select:disabled') && document.querySelector('.prog'))`));
+        const duplicate = await waitFor(() => prompts.length > 2, 900, 100);
+        check('解析未完成时关闭并重开面板，不重复发模型请求', Boolean(started && loading && !duplicate));
+      } else {
+        check('重开真实工具栏面板', false);
+      }
+    } finally {
+      termsResponse.resolve();
+    }
+    if (liveTarget) {
+      check('重开后收到同一份用户协议报告', Boolean(await showsDoc('用户协议样例')) &&
+        prompts.length === 2 && !prompts[1].includes('PRIVACY-FIXTURE'));
+      await select(1);
+      check('切回已解析协议复用本地缓存', Boolean(await showsDoc('隐私政策样例')) && prompts.length === 2);
+      await evalPopup(`document.querySelector('.nav-item[data-tab="history"]').click()`);
+      const historyRow = `Array.from(document.querySelectorAll('.hitem')).find(row => row.textContent.includes('用户协议样例'))`;
+      const foundHistory = await waitFor(() => evalPopup(`Boolean(${historyRow})`));
+      if (foundHistory) {
+        await evalPopup(`(${historyRow}).click()`);
+        check('打开档案时仍停留在「我签过的」', Boolean(await showsDoc('用户协议样例')) &&
+          await evalPopup(`Boolean(document.querySelector('[data-tab="history"].on') && !document.querySelector('#agreement-select'))`));
+        await evalPopup(`document.querySelector('[data-action="go-check"]').click()`);
+        check('历史报告支持查看全部检查和返回档案列表', await evalPopup(`(() => {
+          if (document.querySelectorAll('.ck').length !== 10 || !document.querySelector('[data-tab="history"].on')) return false;
+          document.querySelector('[data-action="back"]').click();
+          document.querySelector('[data-action="history-list"]').click();
+          return Boolean(document.querySelector('.hitem'));
+        })()`));
+        await evalPopup(`(${historyRow}).click()`);
+        await showsDoc('用户协议样例');
+        await evalPopup(`document.querySelector('.nav-item[data-tab="summary"]').click()`);
+        check('切回「本次」恢复原报告和选中的协议，不重新解析', Boolean(await showsDoc('隐私政策样例')) &&
+          await evalPopup(`document.querySelector('#agreement-select')?.value === '1'`) && prompts.length === 2);
+      } else {
+        check('历史档案列表展示已解析的协议', false);
+      }
+      livePopup.ws.close();
+      await browser.send('Target.closeTarget', { targetId: liveTarget.id });
+    }
+  } else {
+    check('打开真实工具栏面板', false, opened.result?.exceptionDetails?.exception?.description);
+  }
+} else {
+  check('打开真实工具栏面板', false, '未找到扩展 service worker');
+}
 
 // 5) popup（demo 模式）真扩展上下文渲染
 await nav(`chrome-extension://${extId}/popup/index.html?demo=1`, 2000);
