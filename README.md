@@ -56,6 +56,7 @@ npm run build
 |---|---|
 | `npm test` | Vitest 单测（core / adapters / llm / storage / popup screens） |
 | `npm run e2e` | **真浏览器 e2e**（先 `npm run build`）：无头 Chrome 加载 `dist`，fixture 断言 登录页 pill / 弹窗 pill / 隐私页角标 / popup 渲染（7 项） |
+| `npm run e2e:real` | **真实站点探测**（先 `npm run build`）：无头 Chrome 访问真实登录/隐私页，对比「页面事实推出的期望 tier」与「真出现 pill」；默认 8 个 URL，可传参自定义 |
 | `npx tsc --noEmit` | 类型检查 |
 | `npm run build` | 产出 `dist/manifest.json`、`dist/background.js`、`dist/content.js`（IIFE）、`dist/popup/index.html` |
 | `node --experimental-strip-types scripts/cost.ts --dry` | 成本脚本自检（不发网络） |
