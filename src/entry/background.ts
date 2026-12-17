@@ -1,4 +1,6 @@
 import { pickLegalLinks } from '../adapters/legalLinks';
+import { isJdInlineAgreement, isJdRegistration, jdAgreementLinks, jdAgreementText, readJdSections } from '../adapters/agreements/sites/jd';
+import type { FetchDocResult } from '../adapters/fetchDoc';
 import { hasHostPermission, injectIntoOpenTabs, syncContentScript } from '../adapters/permissions';
 import { renderDocInTab } from '../adapters/renderDoc';
 import {
@@ -8,8 +10,11 @@ import {
   type AnalyzeLinkOutcome,
   type AnalyzeLinksDeps,
 } from '../adapters/runAnalyze';
-import type { Result } from '../core/types';
+import { TAXONOMY_VERSION } from '../core/index';
+import { sha256Hex } from '../core/hash';
+import type { AnalysisProgress, Result } from '../core/types';
 import { createLlmCall } from '../llm/openaiCompat';
+import { PROMPT_VERSION } from '../llm/prompts';
 import type { LastPayload } from '../popup/payload';
 import { addHistory, type HistoryEntry } from '../storage/history';
 import { loadSettings, type Settings } from '../storage/settings';
@@ -24,12 +29,17 @@ interface PageAnchors {
 }
 
 type AnalyzeResponse =
-  | { ok: true; payload: LastPayload }
+  | { ok: true; payload: LastPayload; cached?: true }
   | Extract<AnalyzeLinkOutcome, { ok: false }>
   | { ok: false; error: 'no-key' };
 
-type PageAnalysisResponse = AnalyzeResponse | { ok: true; payload: unknown; cached: true };
-const pendingAnalyses = new Map<string, Promise<PageAnalysisResponse>>();
+interface PendingAnalysis {
+  promise: Promise<AnalyzeResponse>;
+  subscribers: Set<string>;
+  progress?: AnalysisProgress;
+}
+
+const pendingAnalyses = new Map<string, PendingAnalysis>();
 
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create(
@@ -59,7 +69,7 @@ chrome.permissions.onRemoved.addListener(() => {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== MENU_ID || tab?.id == null) return;
-  void readThisPage(tab.id);
+  void readThisPage(tab.id).catch((error: unknown) => console.warn('[clause-eye]', error));
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -132,13 +142,15 @@ async function readThisPage(tabId: number): Promise<void> {
     console.warn('[clause-eye]', error);
   }
 
-  const docUrl = collected && pickLegalLinks(collected.anchors)[0];
+  const jdLinks = collected && isJdRegistration(new URL(collected.url))
+    ? jdAgreementLinks(await readJdTab(tabId)) : [];
+  const docUrl = collected && (jdLinks[0]?.href ?? pickLegalLinks(collected.anchors)[0]);
   if (!collected || !docUrl) {
     await markNoAgreement(tabId);
     return;
   }
 
-  const outcome = await analyzePage(docUrl, { url: collected.url, title: collected.title });
+  const outcome = await reusePageAnalysis(docUrl, { url: collected.url, title: collected.title, tabId });
   if (!outcome.ok) console.warn('[clause-eye]', outcome.error);
 }
 
@@ -161,13 +173,14 @@ async function onMessage(message: unknown, sender: chrome.runtime.MessageSender)
       return reusePageAnalysis(docUrl, {
         url: readString(body.url),
         title: readString(body.title),
-      }, import.meta.env.MODE === 'development' && body.diagnose === true);
+        tabId: Number.isSafeInteger(body.tabId) && typeof body.tabId === 'number' ? body.tabId : undefined,
+      }, import.meta.env.MODE === 'development' && body.diagnose === true, readString(body.requestId));
     }
     case 'ANALYZE_TEXT':
       return analyzePasted(readString(body.text), {
         url: readString(body.url),
         title: readString(body.title),
-      });
+      }, readString(body.requestId));
     case 'GET_LAST':
       return readLast(readString(body.host), readString(body.docUrl));
     default:
@@ -198,47 +211,100 @@ async function openPopup(): Promise<{ ok: boolean }> {
 
 async function analyzePage(
   docUrl: string,
-  page: { url: string; title: string },
+  page: { url: string; title: string; tabId?: number },
   diagnose = false,
+  onProgress?: AnalyzeLinksDeps['onProgress'],
 ): Promise<AnalyzeResponse> {
   const ready = await readyDeps();
   if (!ready.ok) return ready;
-  const outcome = await analyzeLinks([docUrl], { ...ready.deps, diagnose });
-  return storeOutcome(page, outcome, docUrl);
+  const outcome = await analyzeLinks([docUrl], {
+    ...ready.deps,
+    diagnose,
+    onProgress,
+    readInline: isJdInlineAgreement(docUrl) ? (url) => readJdInline(url, page.tabId) : undefined,
+    readReport: async (hash) => {
+      const last = await readLast(hostOf(page.url), docUrl);
+      if (!last.ok) return undefined;
+      const result = last.payload.result;
+      if (last.payload.analysisSource !== ready.analysisSource ||
+          result?.schemaVersion !== 1 || result.docHash !== hash || result.model !== ready.deps.model ||
+          result.promptVersion !== PROMPT_VERSION || result.taxonomyVersion !== TAXONOMY_VERSION ||
+          !result.coverage || result.coverage.total === 0 || result.coverage.completed !== result.coverage.total ||
+          result.coverage.failed !== 0 || !Array.isArray(result.findings)) return undefined;
+      return result;
+    },
+  });
+  return storeOutcome(page, outcome, docUrl, ready.analysisSource);
 }
 
 function reusePageAnalysis(
   docUrl: string,
-  page: { url: string; title: string },
-  diagnose: boolean,
-): Promise<PageAnalysisResponse> {
+  page: { url: string; title: string; tabId?: number },
+  diagnose = false,
+  requestId = '',
+): Promise<AnalyzeResponse> {
   const host = hostOf(page.url);
-  const key = reportKey(host, docUrl);
+  const key = isJdInlineAgreement(docUrl)
+    ? `${reportKey(host, docUrl)}:${page.tabId}`
+    : reportKey(host, docUrl);
   const pending = pendingAnalyses.get(key);
-  if (pending) return pending;
+  if (pending) {
+    if (requestId) {
+      pending.subscribers.add(requestId);
+      if (pending.progress) sendProgress(requestId, pending.progress);
+    }
+    return pending.promise;
+  }
 
-  const task = (async (): Promise<PageAnalysisResponse> => {
-    const cached = await readLast(host, docUrl);
-    if (cached.ok) return { ...cached, cached: true };
-    return analyzePage(docUrl, page, diagnose);
-  })().finally(() => pendingAnalyses.delete(key));
-  pendingAnalyses.set(key, task);
-  return task;
+  const subscribers = new Set(requestId ? [requestId] : []);
+  const promise = analyzePage(docUrl, page, diagnose, (progress) => {
+    const active = pendingAnalyses.get(key);
+    if (active) active.progress = progress;
+    for (const id of subscribers) sendProgress(id, progress);
+  }).finally(() => pendingAnalyses.delete(key));
+  pendingAnalyses.set(key, { promise, subscribers });
+  return promise;
+}
+
+async function readJdTab(tabId: number): Promise<ReturnType<typeof readJdSections>> {
+  const [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: readJdSections });
+  return injected?.result ?? { page: '', sections: {} };
+}
+
+async function readJdInline(url: string, tabId?: number): Promise<FetchDocResult> {
+  if (tabId === undefined) return { ok: false, reason: 'no-tab' };
+  try {
+    const agreement = jdAgreementText(await readJdTab(tabId), url);
+    return agreement ? { ok: true, ...agreement } : { ok: false, reason: 'missing-inline' };
+  } catch (error) {
+    console.warn('[clause-eye] JD inline extraction', error);
+    return { ok: false, reason: 'render:inline' };
+  }
 }
 
 async function analyzePasted(
   text: string,
   page: { url: string; title: string },
+  requestId: string,
 ): Promise<AnalyzeResponse> {
   const ready = await readyDeps();
   if (!ready.ok) return ready;
-  return storeOutcome(page, await analyzeText(text, page.url, page.title, ready.deps));
+  const onProgress = requestId ? (progress: AnalysisProgress) => sendProgress(requestId, progress) : undefined;
+  return storeOutcome(page, await analyzeText(text, page.url, page.title, { ...ready.deps, onProgress }));
 }
 
-async function readyDeps(): Promise<{ ok: true; deps: AnalyzeLinksDeps } | { ok: false; error: 'no-key' }> {
+function sendProgress(requestId: string, progress: AnalysisProgress): void {
+  void chrome.runtime.sendMessage({ type: 'ANALYZE_PROGRESS', requestId, progress }).catch((error: unknown) => {
+    if (!(error instanceof Error) || !error.message.includes('Receiving end does not exist')) {
+      console.warn('[clause-eye]', error);
+    }
+  });
+}
+
+async function readyDeps(): Promise<{ ok: true; deps: AnalyzeLinksDeps; analysisSource: string } | { ok: false; error: 'no-key' }> {
   const settings = await loadSettings();
   if (!settings.apiKey.trim()) return { ok: false, error: 'no-key' };
-  return { ok: true, deps: depsFrom(settings) };
+  return { ok: true, deps: depsFrom(settings), analysisSource: await sha256Hex(settings.baseUrl.replace(/\/$/, '')) };
 }
 
 function depsFrom(settings: Settings): AnalyzeLinksDeps {
@@ -258,6 +324,7 @@ async function storeOutcome(
   page: { url: string; title: string },
   outcome: AnalyzeLinkOutcome,
   docUrl?: string,
+  analysisSource?: string,
 ): Promise<AnalyzeResponse> {
   if (!outcome.ok) return outcome;
   const host = hostOf(page.url);
@@ -267,22 +334,24 @@ async function storeOutcome(
     docTitle: outcome.docTitle,
     contexts: buildContexts(outcome.result, outcome.text),
   };
+  if (analysisSource) payload.analysisSource = analysisSource;
+  if (outcome.result.coverage?.failed) return { ok: true, payload };
   await chrome.storage.local.set(docUrl
     ? { [reportKey(host, docUrl)]: payload, [`last:${host}`]: payload }
     : { [`last:${host}`]: payload });
-  await addHistory({ ...historyEntry(host, page, outcome.result), docUrl, docTitle: outcome.docTitle });
-  return { ok: true, payload };
+  if (!outcome.cached) await addHistory({ ...historyEntry(host, page, outcome.result), docUrl, docTitle: outcome.docTitle });
+  return outcome.cached ? { ok: true, payload, cached: true } : { ok: true, payload };
 }
 
 function reportKey(host: string, docUrl: string): string {
   return `report:${host}:${docUrl}`;
 }
 
-async function readLast(host: string, docUrl: string): Promise<{ ok: true; payload: unknown } | { ok: false }> {
+async function readLast(host: string, docUrl: string): Promise<{ ok: true; payload: LastPayload } | { ok: false }> {
   if (!host) return { ok: false };
   const key = `last:${host}`;
   const report = docUrl ? reportKey(host, docUrl) : key;
-  const data = await chrome.storage.local.get([report]);
+  const data = await chrome.storage.local.get<Record<string, LastPayload | undefined>>(report);
   const payload = data[report];
   if (payload == null) return { ok: false };
   return { ok: true, payload };

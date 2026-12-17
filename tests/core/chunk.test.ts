@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chunk } from '../../src/core/chunk';
+import { batchChunks, chunk } from '../../src/core/chunk';
 import { normalizeText } from '../../src/core/normalize';
 
 function expectPartition(text: string, chunks: ReturnType<typeof chunk>) {
@@ -27,6 +27,51 @@ describe('chunk', () => {
     expectPartition(text, chunks);
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.map((c) => c.end - c.start)).toEqual([2000, 2000, 1000]);
+  });
+
+  describe('batchChunks', () => {
+    it('keeps a whole subsection under its chapter before considering child boundaries', () => {
+      const preamble = `一、范围\n${'前'.repeat(1550)}。\n二、信息收集\n功能包括：\n`;
+      const section = `(一)会员及账户管理\n1、账户服务\n${'甲'.repeat(410)}。\n2、登录\n${'乙'.repeat(335)}。\n3、身份验证\n验证方式如下：\n【证件验证】${'丙'.repeat(225)}。\n【号码验证】需要核验号码。\n`;
+      const sibling = `(二)展示商品\n${'丁'.repeat(1350)}。`;
+      const batches = batchChunks(preamble + section + sibling);
+      expect(batches[0].end).toBe(preamble.length);
+      expect(batches[1].text).toBe(section);
+      expect(batches[1].heading).toBe('二、信息收集\n功能包括：');
+      expect(batches[2].text).toBe(sibling);
+      expect(batches[2].heading).not.toContain('会员及账户管理');
+    });
+
+    it('moves a numbered parent, its lead and the bracketed children together when the group fits', () => {
+      const preamble = `2、前一节\n${'前'.repeat(1750)}。\n`;
+      const group = `3、身份验证\n需要验证您的身份，例如：\n【找回账号】${'甲'.repeat(225)}。\n【实名验证】${'乙'.repeat(450)}。\n【号码验证】需要核验号码。\n`;
+      const next = `（二）后续功能\n${'丙'.repeat(1100)}。`;
+      const batches = batchChunks(preamble + group + next);
+      expect(batches[0].end).toBe(preamble.length);
+      expect(batches[1].text).toContain(group);
+    });
+
+    it('carries the parent and lead into a child batch when the group cannot fit together', () => {
+      const intro = '3、身份验证\n需要验证您的身份，例如：';
+      const text = `${intro}\n【找回账号】${'甲'.repeat(1400)}。\n【号码验证】${'乙'.repeat(1400)}。\n4、另一小节\n${'丙'.repeat(1400)}。`;
+      const batches = batchChunks(text);
+      expect(batches[1].text).toMatch(/^【号码验证】/);
+      expect(batches[1].heading).toBe(intro);
+      expect(batches[2].heading).toBeUndefined();
+    });
+
+    it('packs numbered clauses but retains overlap for an oversized clause without mixing distant passages', () => {
+      const prefix = '第一条 短条款。\n第二条 又一短条款。\n第三条 ';
+      const text = prefix + '多数内容说明条款的适用范围。'.repeat(250);
+      const batches = batchChunks(text);
+      expect(batches).toHaveLength(2);
+      expect(batches[0].text.startsWith(prefix)).toBe(true);
+      expect(batches[1].start).toBeLessThan(batches[0].end);
+      expect(batches[1].start).toBeGreaterThan(prefix.length);
+      expect(batches[1].heading).toContain('第三条');
+      expect(batches[1].end).toBe(text.length);
+      for (const batch of batches) expect(batch.text).toBe(text.slice(batch.start, batch.end));
+    });
   });
 
   it('opens a new chunk at 第一条 and 第二条', () => {
@@ -71,6 +116,18 @@ describe('chunk', () => {
     const chunks = chunk(text);
     expectPartition(text, chunks);
     expect(chunks.map((c) => c.end - c.start)).toEqual([2000, 2000, 1000]);
+  });
+
+  it('moves an entire sentence to the next batch instead of cutting at its inline references', () => {
+    const prefix = '第一条 ' + '甲'.repeat(1875) + '。\n';
+    const sentence = `如需更正已有记录，请先确认您所使用的账号和当前的服务范围后，参照【您的权利】及本协议第八条办理。${'乙'.repeat(410)}`;
+    const text = prefix + sentence;
+    expectPartition(text, chunk(text));
+    const batches = batchChunks(text);
+    expect(batches).toHaveLength(2);
+    expect(batches[0].end).toBe(prefix.length);
+    expect(batches[1].text).toContain(sentence);
+    expect(batches[1].heading).toContain('第一条');
   });
 
   it('keeps offsets in the given text and does not normalize it', () => {

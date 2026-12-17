@@ -17,6 +17,15 @@ export interface LlmCallResult {
   usage?: { promptTokens: number; completionTokens: number };
 }
 
+export class LlmResponseError extends Error {
+  readonly usage: LlmCallResult['usage'];
+
+  constructor(message: string, usage: LlmCallResult['usage']) {
+    super(message);
+    this.usage = usage;
+  }
+}
+
 interface ChatMessage {
   role: 'system' | 'user';
   content: string;
@@ -30,7 +39,7 @@ interface ChatBody {
 }
 
 interface ChatResponse {
-  choices?: Array<{ message?: { content?: unknown } }>;
+  choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
 }
 
@@ -70,29 +79,41 @@ export function createLlmCall(
 
     const data = (await response.json()) as ChatResponse;
     const content = data.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') {
-      throw new Error('status 200: missing choices[0].message.content');
+    const result: LlmCallResult = { json: undefined };
+    const promptTokens = data.usage?.prompt_tokens;
+    const completionTokens = data.usage?.completion_tokens;
+    if (typeof promptTokens === 'number' && typeof completionTokens === 'number') {
+      result.usage = { promptTokens, completionTokens };
     }
-
-    const result: LlmCallResult = { json: JSON.parse(stripFence(content)) };
-    if (data.usage && typeof data.usage === 'object') {
-      result.usage = {
-        promptTokens: typeof data.usage.prompt_tokens === 'number' ? data.usage.prompt_tokens : 0,
-        completionTokens: typeof data.usage.completion_tokens === 'number' ? data.usage.completion_tokens : 0,
-      };
+    const finish = data.choices?.[0]?.finish_reason;
+    if (finish === 'length' || finish === 'content_filter') {
+      throw new LlmResponseError(`incomplete model response: ${finish}`, result.usage);
+    }
+    if (typeof content !== 'string') {
+      throw new LlmResponseError('status 200: missing choices[0].message.content', result.usage);
+    }
+    try {
+      result.json = JSON.parse(stripFence(content));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new LlmResponseError('invalid model JSON', result.usage);
     }
     return result;
   };
 }
 
 /** 宽容校验模型 JSON。非法条目丢弃；present 缺合法 severity 时用分类默认值。 */
-export function validateFindingsPayload(json: unknown): Finding[] {
-  if (!isRecord(json) || !Array.isArray(json.findings)) return [];
+export function validateFindingsPayload(json: unknown, strict = false): Finding[] {
+  if (!isRecord(json) || !Array.isArray(json.findings)) {
+    if (strict) throw new Error('invalid findings payload');
+    return [];
+  }
 
   const out: Finding[] = [];
   for (const item of json.findings) {
     const finding = parseFinding(item);
     if (finding) out.push(finding);
+    else if (strict) throw new Error('invalid finding');
   }
   return out;
 }

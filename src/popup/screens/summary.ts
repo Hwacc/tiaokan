@@ -7,6 +7,8 @@ import type { LastPayload } from '../payload';
 
 export function summaryHtml(payload: LastPayload, settings: Settings): TemplateResult {
   const counts = verdictCounts(payload.result.findings);
+  const missing = payload.result.coverage?.failed ?? 0;
+  const absentLabel = missing ? '未确认' : '未提及';
   const name = payload.serviceName || payload.docTitle || '这页';
   const focus = new Set(settings.focus);
   const rows = payload.result.findings
@@ -16,10 +18,11 @@ export function summaryHtml(payload: LastPayload, settings: Settings): TemplateR
 
   return html`<div class="docs"><span><b>${name}</b>${payload.docTitle && payload.docTitle !== name ? ` · ${payload.docTitle}` : nothing}</span></div>
 <p class="verdict">${payload.result.headline}</p>
-<p class="verdict-sub">${counts.present} 类有提及，${counts.absent} 类未提及</p>
+<p class="verdict-sub">${counts.present} 类有提及，${counts.absent} 类${absentLabel}</p>
+${missing ? html`<p class="empty-note">有 ${missing} 批未能完成，以下只展示已核验的发现。</p>` : nothing}
 ${rows}
-<button class="expand" type="button" data-action="go-check"><span class="chev" aria-hidden="true">▸</span> 全部 10 类检查（${counts.absent} 未提及）</button>
-<p class="empty-note">点任意一条看原文引文。「未提及」= 协议里没找到对应条款，不代表没有。</p>`;
+<button class="expand" type="button" data-action="go-check"><span class="chev" aria-hidden="true">▸</span> 全部 10 类检查（${counts.absent} ${absentLabel}）</button>
+<p class="empty-note">${missing ? '点击要点可查看原文引文。「未确认」不代表没有。' : '点击要点可查看原文引文。「未提及」= 协议里没找到对应条款，不代表没有。'}</p>`;
 }
 
 function findingRow(finding: Finding, focused: boolean): TemplateResult {

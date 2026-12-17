@@ -51,6 +51,15 @@ describe('fetchDoc', () => {
     });
   });
 
+  it('decodes GBK bytes using the server charset instead of interpreting them as UTF-8', async () => {
+    const gbk = Uint8Array.from(Array.from({ length: 110 }, () => [0xce, 0xd2, 0xc3, 0xc7]).flat());
+    const { fetchImpl } = install(new Response(gbk, { headers: { 'content-type': 'text/html;charset=GBK' } }));
+    await expect(fetchDoc('https://example.com/terms', fetchImpl)).resolves.toEqual({
+      ok: true,
+      text: '我们'.repeat(110),
+    });
+  });
+
   it('rejects non-html content types', async () => {
     const { fetchImpl } = install(page(`%PDF-1.7\n${'甲'.repeat(300)}`, 200, 'application/pdf'));
     await expect(fetchDoc('https://example.com/file.pdf', fetchImpl, { timeoutMs: 1000 })).resolves.toEqual({

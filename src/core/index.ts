@@ -1,12 +1,12 @@
-import { buildUserPrompt, SYSTEM_PROMPT } from '../llm/prompts';
-import { validateFindingsPayload } from '../llm/openaiCompat';
-import { chunk } from './chunk';
+import { buildUserPrompt, PROMPT_VERSION, SYSTEM_PROMPT } from '../llm/prompts';
+import { LlmResponseError, validateFindingsPayload } from '../llm/openaiCompat';
+import { batchChunks, type Batch } from './chunk';
 import { sha256Hex } from './hash';
 import { mergeFindings } from './merge';
 import { normalizeText } from './normalize';
 import { headlineOf, rankFindings } from './rank';
-import type { ClauseClass, Finding, RawDoc, Result } from './types';
-import { verifyFinding } from './verify';
+import type { AnalysisProgress, ClauseClass, Finding, RawDoc, Result } from './types';
+import { normalizeQuote } from './verify';
 
 export interface LlmCall {
   (args: { system: string; user: string }): Promise<{
@@ -20,56 +20,55 @@ export interface AnalyzeDeps {
   focus?: ClauseClass[];
   docId?: string;
   model?: string;
+  onProgress?: (progress: AnalysisProgress) => void;
 }
 
 const CHUNK_CONCURRENCY = 3;
+export const TAXONOMY_VERSION = 'v1';
 
-interface ChunkHit {
-  ok: true;
+interface ChunkOutcome {
   findings: Finding[];
-  usage?: { promptTokens: number; completionTokens: number };
+  error?: string;
+  usage: Array<Result['usage']>;
 }
 
-interface ChunkMiss {
-  ok: false;
-  error: unknown;
-}
-
-type ChunkOutcome = ChunkHit | ChunkMiss;
-
-/**
- * 规范化后切块，最多 3 路调用注入的 llm。
- * 单块 llm 抛错再试 1 次（同参数），两次都失败则跳过；全部失败才抛错。
- * quote 校验失败的条目丢掉。
- */
 export async function analyze(doc: RawDoc, deps: AnalyzeDeps): Promise<Result> {
   const normalized = normalizeText(doc.text);
+  if (!normalized) throw new Error('empty agreement');
   const docHash = await sha256Hex(normalized);
-  const chunks = chunk(normalized);
+  const chunks = batchChunks(normalized);
   const docId = deps.docId ?? docHash.slice(0, 12);
+  const coverage = { total: chunks.length, completed: 0, failed: 0 };
+  const found: Finding[] = [];
+  deps.onProgress?.({ ...coverage, findings: [] });
 
-  const outcomes = await mapLimit(chunks, CHUNK_CONCURRENCY, (piece) =>
-    runChunk(piece.text, deps.llm, normalized, docId),
-  );
+  const outcomes = await mapLimit(chunks, CHUNK_CONCURRENCY, async (piece) => {
+    const outcome = await runChunk(piece, deps.llm, docId);
+    if (outcome.error === undefined) coverage.completed++;
+    else coverage.failed++;
+    found.push(...outcome.findings);
+    if (deps.onProgress) {
+      const interim = rankFindings(mergeFindings(found, docId), deps.focus);
+      deps.onProgress({ ...coverage, findings: interim.filter((finding) => finding.verdict === 'present').slice(0, 5) });
+    }
+    return outcome;
+  });
 
-  const failures = outcomes.filter((item): item is ChunkMiss => !item.ok);
-  if (chunks.length > 0 && failures.length === chunks.length) {
-    throw new Error('all chunks failed: ' + failures.map((item) => errorText(item.error)).join('; '));
+  if (coverage.failed === coverage.total && found.length === 0) {
+    throw new Error('all chunks failed: ' + outcomes.map((item) => item.error).join('; '));
   }
 
-  const merged = mergeFindings(
-    outcomes.flatMap((item) => (item.ok ? item.findings : [])),
-    docId,
-  );
+  const merged = mergeFindings(outcomes.flatMap((item) => item.findings), docId);
   const ranked = rankFindings(merged, deps.focus);
   const result: Result = {
     schemaVersion: 1,
     docHash,
-    taxonomyVersion: 'v1',
-    promptVersion: 'v1',
+    taxonomyVersion: TAXONOMY_VERSION,
+    promptVersion: PROMPT_VERSION,
     model: deps.model ?? '',
-    headline: headlineOf(ranked),
+    headline: coverage.failed ? '扫描不完整' : headlineOf(ranked),
     findings: ranked,
+    coverage,
     createdAt: new Date().toISOString(),
   };
   const usage = combinedUsage(outcomes);
@@ -78,38 +77,50 @@ export async function analyze(doc: RawDoc, deps: AnalyzeDeps): Promise<Result> {
 }
 
 async function runChunk(
-  text: string,
+  piece: Batch,
   llm: LlmCall,
-  normalized: string,
   docId: string,
 ): Promise<ChunkOutcome> {
-  const args = { system: SYSTEM_PROMPT, user: buildUserPrompt(text) };
-  let lastError: unknown;
+  const args = { system: SYSTEM_PROMPT, user: buildUserPrompt(piece.text, piece.heading) };
+  const usage: ChunkOutcome['usage'] = [];
+  let lastError = 'invalid findings';
+  let findings: Finding[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
+    let responseReceived = false;
     try {
-      const { json, usage } = await llm(args);
-      const findings = validateFindingsPayload(json)
-        .map((finding) => verifyFinding({ ...finding, docId }, normalized))
-        .filter((finding): finding is Finding => finding !== null);
-      return usage ? { ok: true, findings, usage } : { ok: true, findings };
+      const response = await llm(args);
+      responseReceived = true;
+      usage.push(response.usage);
+      const candidates = validateFindingsPayload(response.json, true)
+        .filter((finding) => finding.verdict === 'present');
+      const verified = candidates.flatMap((finding) => {
+        const quote = normalizeQuote(finding.quote ?? '');
+        const offset = quote.length >= 8 ? piece.text.indexOf(quote) : -1;
+        if (offset < 0) return [];
+        const start = piece.start + offset;
+        return [{ ...finding, docId, quote, span: { start, end: start + quote.length } }];
+      });
+      if (verified.length === candidates.length) return { findings: verified, usage };
+      findings = findings.concat(verified);
+      lastError = 'unverified quote';
     } catch (error) {
-      lastError = error;
+      if (!responseReceived) usage.push(error instanceof LlmResponseError ? error.usage : undefined);
+      lastError = errorText(error);
     }
   }
-  return { ok: false, error: lastError };
+  return { findings, error: lastError, usage };
 }
 
-/** 成功块都带 usage 才累加；任一块没带则整段省略。失败块不计入。 */
 function combinedUsage(outcomes: ChunkOutcome[]): Result['usage'] | undefined {
-  const hits = outcomes.filter((item): item is ChunkHit => item.ok);
-  if (hits.length === 0) return undefined;
+  const attempts = outcomes.flatMap((item) => item.usage);
+  if (attempts.length === 0) return undefined;
 
   let promptTokens = 0;
   let completionTokens = 0;
-  for (const hit of hits) {
-    if (!hit.usage) return undefined;
-    promptTokens += hit.usage.promptTokens;
-    completionTokens += hit.usage.completionTokens;
+  for (const usage of attempts) {
+    if (!usage) return undefined;
+    promptTokens += usage.promptTokens;
+    completionTokens += usage.completionTokens;
   }
   return { promptTokens, completionTokens };
 }

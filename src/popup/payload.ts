@@ -6,4 +6,5 @@ export interface LastPayload {
   docTitle: string;
   contexts: Record<string, string>;
   serviceName?: string;
+  analysisSource?: string;
 }

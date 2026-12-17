@@ -2,7 +2,7 @@ import { html, nothing, render as renderTemplate, type TemplateResult } from 'li
 import { live } from 'lit-html/directives/live.js';
 import { pickLegalAnchors, type AnchorLike } from '../adapters/legalLinks';
 import { CLASS_ORDER } from '../core/taxonomy';
-import type { ClauseClass, Result } from '../core/types';
+import type { AnalysisCoverage, ClauseClass, Result } from '../core/types';
 import { createLlmCall } from '../llm/openaiCompat';
 import { clearHistory, listHistory, type HistoryEntry } from '../storage/history';
 import { resetPillState } from '../storage/pillState';
@@ -80,6 +80,9 @@ const state: View = {
 };
 
 let analyzeToken = 0;
+let scanRequest = '';
+let scanProgress: (AnalysisCoverage & { quotes: string[] }) | undefined;
+let showingPreviousReport = false;
 let historyToken = 0;
 let historyActive = false;
 const archive: Pick<View, 'screen' | 'payload' | 'detailCls' | 'detailFrom' | 'error' | 'notice'> = {
@@ -105,6 +108,20 @@ function isClauseClass(value: string | undefined): value is ClauseClass {
 }
 
 function boot(): void {
+  if (extensionReady()) {
+    chrome.runtime.onMessage.addListener((message: unknown, sender) => {
+      const body = readRecord(message);
+      if (sender.id !== chrome.runtime.id || body.type !== 'ANALYZE_PROGRESS' || body.requestId !== scanRequest || !scanRequest) return;
+      const { total, completed, failed, findings } = readRecord(body.progress);
+      if (typeof total !== 'number' || typeof completed !== 'number' || typeof failed !== 'number' || !Array.isArray(findings)) return;
+      if (scanProgress && completed + failed < scanProgress.completed + scanProgress.failed) return;
+      scanProgress = {
+        total, completed, failed,
+        quotes: findings.map((item) => readRecord(item).quote).filter((quote): quote is string => typeof quote === 'string'),
+      };
+      if (!historyActive && state.screen === 'loading') render();
+    });
+  }
   document.body.addEventListener('change', (event) => {
     const target = event.target;
     if (target instanceof HTMLSelectElement && target.id === 'agreement-select' && target.value !== '') {
@@ -245,6 +262,9 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         return;
       case 'start-analyze':
         await beginAnalyze();
+        return;
+      case 'refresh-report':
+        await selectAgreement(state.selectedAgreement, true);
         return;
       case 'save-start':
         await saveStart();
@@ -479,6 +499,9 @@ async function refreshPermission(): Promise<void> {
 
 async function runAnalyzeFromPage(): Promise<void> {
   const token = ++analyzeToken;
+  scanRequest = '';
+  scanProgress = undefined;
+  showingPreviousReport = false;
   state.screen = 'loading';
   state.error = '';
   state.notice = '';
@@ -513,10 +536,13 @@ async function runAnalyzeFromPage(): Promise<void> {
   await selectAgreement(0);
 }
 
-async function selectAgreement(index: number): Promise<void> {
+async function selectAgreement(index: number, refresh = false): Promise<void> {
   const agreement = state.agreements[index];
   if (!agreement) return;
   const token = ++analyzeToken;
+  scanRequest = '';
+  scanProgress = undefined;
+  showingPreviousReport = false;
   state.selectedAgreement = index;
   state.payload = null;
   state.error = '';
@@ -527,8 +553,20 @@ async function selectAgreement(index: number): Promise<void> {
 
   let response: unknown;
   try {
+    if (!refresh) {
+      const previous = await getLast(state.host, agreement.href);
+      if (token !== analyzeToken) return;
+      if (previous) {
+        showingPreviousReport = true;
+        if (DEV_DIAGNOSTICS) diagnostics.push('使用当前协议的缓存报告（上次分析，未重新核对正文）。');
+        applyAnalyze({ ok: true, payload: previous });
+        return;
+      }
+    }
+    scanRequest = crypto.randomUUID();
     response = await send({
       type: 'ANALYZE', docUrl: agreement.href, url: state.url, title: state.title, diagnose: DEV_DIAGNOSTICS,
+      requestId: scanRequest, tabId: state.tabId,
     });
   } catch (error) {
     console.warn('[clause-eye]', error);
@@ -538,10 +576,12 @@ async function selectAgreement(index: number): Promise<void> {
     return;
   }
   if (token !== analyzeToken) return;
+  scanRequest = '';
   applyAnalyze(response);
 }
 
 function showAnalysisError(message: string): void {
+  scanRequest = '';
   state.error = message;
   state.screen = 'empty';
   state.home = 'empty';
@@ -563,6 +603,9 @@ async function submitPaste(): Promise<void> {
     return;
   }
   const token = ++analyzeToken;
+  scanRequest = crypto.randomUUID();
+  scanProgress = undefined;
+  showingPreviousReport = false;
   state.selectedAgreement = -1;
   diagnostics.length = scanDiagnosticCount;
   state.screen = 'loading';
@@ -573,8 +616,10 @@ async function submitPaste(): Promise<void> {
     text,
     url: state.url,
     title: state.title || '粘贴文本',
+    requestId: scanRequest,
   });
   if (token !== analyzeToken) return;
+  scanRequest = '';
   applyAnalyze(response);
 }
 
@@ -761,6 +806,11 @@ function shellHtml(): TemplateResult {
       ? html`<details class="diagnostics"><summary>开发诊断</summary><pre>${diagnostics.join('\n')}</pre></details>`
       : nothing}
     ${showPicker ? agreementPicker() : nothing}
+    ${!historyActive && view.screen === 'summary' && showingPreviousReport
+      ? html`<p class="empty-note">这是上次分析，未核对当前正文。</p>
+        <button class="back" type="button" data-action="refresh-report">分析当前版本</button>` : nothing}
+    ${!historyActive && view.screen === 'summary' && view.payload?.result.coverage?.failed && state.selectedAgreement >= 0
+      ? html`<button class="back" type="button" data-action="refresh-report">重新分析</button>` : nothing}
     ${historyActive && view.screen === 'summary'
       ? html`<button class="back" type="button" data-action="history-list">← 返回档案列表</button>`
       : nothing}
@@ -786,7 +836,7 @@ function screenHtml(view: typeof archive): TemplateResult {
         ? detailHtml(view.payload.result, view.detailCls, view.payload.contexts)
         : gateHtml();
     case 'loading':
-      return loadingHtml();
+      return loadingHtml(scanProgress);
     case 'empty':
       return emptyHtml(state.error ? (state.selectedAgreement >= 0 ? '协议未能解析' : '未能完成解析') : undefined,
         state.selectedAgreement >= 0);
@@ -821,7 +871,7 @@ function gateHtml(): TemplateResult {
 
 function footHtml(payload: LastPayload | null): TemplateResult {
   const at = payload?.result.createdAt?.slice(0, 10) ?? '';
-  const label = [historyActive ? '历史解析' : '本次解析', at].filter(Boolean).join(' · ');
+  const label = [historyActive || showingPreviousReport ? '历史解析' : '本次解析', at].filter(Boolean).join(' · ');
   return html`<span>${label}</span><span class="r">非法律意见</span>`;
 }
 
@@ -863,7 +913,7 @@ async function collectFromTab(): Promise<AnchorLike[]> {
   const tabId = state.tabId;
   if (tabId == null || !extensionReady()) throw new Error('No active extension tab');
   try {
-    const response = readRecord(await chrome.tabs.sendMessage(tabId, { type: 'COLLECT_LINKS' }, { frameId: 0 }));
+    const response = readRecord(await chrome.tabs.sendMessage(tabId, { type: 'COLLECT_LINKS', diagnose: DEV_DIAGNOSTICS }, { frameId: 0 }));
     if (response.ok === true && Array.isArray(response.links)) {
       const links = readAnchors(response.links).filter(({ href }) => /^https?:\/\//i.test(href));
       if (DEV_DIAGNOSTICS) {

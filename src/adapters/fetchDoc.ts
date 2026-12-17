@@ -23,6 +23,7 @@ export async function fetchDoc(
   try {
     const response = await fetchImpl(url, {
       signal: controller.signal,
+      cache: 'no-cache',
       headers: { Accept: 'text/html,application/xhtml+xml' },
     });
 
@@ -30,12 +31,24 @@ export async function fetchDoc(
       return { ok: false, status: response.status, reason: `http-${response.status}` };
     }
 
-    const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    const contentType = response.headers.get('content-type') ?? '';
+    const mediaType = contentType.split(';')[0].trim().toLowerCase();
     if (!ALLOWED_TYPES.has(mediaType)) {
       return { ok: false, reason: 'non-html' };
     }
 
-    const { title, text } = htmlToText(await response.text());
+    const bytes = await response.arrayBuffer();
+    const charset = /\bcharset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1] ??
+      /<meta\b[^>]*\bcharset\s*=\s*["']?([\w-]+)/i.exec(new TextDecoder().decode(bytes.slice(0, 1024)))?.[1] ??
+      'utf-8';
+    let decoder: TextDecoder;
+    try {
+      decoder = new TextDecoder(charset);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return { ok: false, reason: 'unsupported-charset' };
+    }
+    const { title, text } = htmlToText(decoder.decode(bytes));
     if (text.length < 200) {
       return { ok: false, reason: 'too-short' };
     }

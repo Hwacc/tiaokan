@@ -1,5 +1,7 @@
 import { CLASS_ORDER, TAXONOMY } from '../core/taxonomy';
 
+export const PROMPT_VERSION = 'v5';
+
 const classLines = CLASS_ORDER.map((key) => {
   const { zh, hint } = TAXONOMY[key];
   return `- ${key}：${zh}。${hint}`;
@@ -14,8 +16,10 @@ ${classLines}
 - quote 必须是原文逐字摘录（≤120 字、不改写、不加省略号、不加引号）。
 - not_mentioned 时不要 quote。
 - explain ≤ 40 字。
-- 一段只判本块出现的条款，其余可省略。`;
+- 片段可能含多条条款，须检查全部内容，结合相邻条文中的限制与例外。
+- 只报告片段内有引文支持的条款；没有发现时返回 {"findings":[]}。`;
 
-export function buildUserPrompt(chunkText: string): string {
-  return `<协议片段>\n${chunkText}\n</协议片段>`;
+export function buildUserPrompt(chunkText: string, heading?: string): string {
+  const context = heading ? `片段开头的上文（仅用于理解所属条款，不作引文）：\n${heading}\n` : '';
+  return `${context}<协议片段>\n${chunkText}\n</协议片段>`;
 }

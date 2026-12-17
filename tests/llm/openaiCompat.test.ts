@@ -44,7 +44,6 @@ describe('prompts', () => {
     expect(SYSTEM_PROMPT).toContain('不加引号');
     expect(SYSTEM_PROMPT).toContain('not_mentioned 时不要 quote');
     expect(SYSTEM_PROMPT).toContain('explain ≤ 40 字');
-    expect(SYSTEM_PROMPT).toContain('其余可省略');
     for (const key of CLASS_ORDER) {
       expect(SYSTEM_PROMPT.match(new RegExp(key, 'g'))).toHaveLength(1);
       expect(SYSTEM_PROMPT).toContain(TAXONOMY[key].zh);

@@ -1,6 +1,8 @@
 import { analyze, type LlmCall } from '../core/index';
-import type { ClauseClass, Finding, RawDoc, Result } from '../core/types';
+import type { AnalysisProgress, ClauseClass, Finding, RawDoc, Result } from '../core/types';
 import { normalizeText } from '../core/normalize';
+import { sha256Hex } from '../core/hash';
+import { headlineOf, rankFindings } from '../core/rank';
 import { fetchDoc, type FetchDocResult } from './fetchDoc';
 
 export interface AnalyzeLinksDeps {
@@ -11,6 +13,9 @@ export interface AnalyzeLinksDeps {
   /** fetch 拿不到正文（JS 壳页 / SPA）时的兜底：真浏览器渲染后再读文本。 */
   renderImpl?: (url: string) => Promise<FetchDocResult>;
   diagnose?: boolean;
+  readReport?: (docHash: string) => Promise<Result | undefined>;
+  onProgress?: (progress: AnalysisProgress) => void;
+  readInline?: (url: string) => Promise<FetchDocResult>;
 }
 
 interface DocReadFailure {
@@ -27,6 +32,7 @@ export type AnalyzeLinkOutcome =
       linkCount: number;
       /** 送进 analyze 的正文。background 用它算 contexts，避免再抓一次。 */
       text: string;
+      cached?: true;
     }
   | { ok: false; error: 'no-docs'; attempts?: DocReadFailure[] }
   | { ok: false; error: 'no-llm' };
@@ -85,11 +91,19 @@ export function buildContexts(result: Result, docText: string): Record<string, s
 
 async function runAnalyze(doc: RawDoc, deps: AnalyzeLinksDeps, linkCount: number): Promise<AnalyzeLinkOutcome> {
   try {
+    if (deps.readReport) {
+      const cached = await deps.readReport(await sha256Hex(normalizeText(doc.text)));
+      if (cached) {
+        const findings = rankFindings(cached.findings, deps.focus);
+        const result = { ...cached, findings, headline: headlineOf(findings) };
+        return { ok: true, docUrl: doc.url, docTitle: doc.title, result, linkCount, text: doc.text, cached: true };
+      }
+    }
     const result = await analyze(doc, {
       llm: deps.llm,
       focus: deps.focus,
       model: deps.model,
-      docId: undefined,
+      onProgress: deps.onProgress,
     });
     return {
       ok: true,
@@ -106,6 +120,11 @@ async function runAnalyze(doc: RawDoc, deps: AnalyzeLinksDeps, linkCount: number
 }
 
 async function fetchOne(url: string, deps: AnalyzeLinksDeps): Promise<DocRead> {
+  if (deps.readInline) {
+    const inline = await deps.readInline(url);
+    if (inline.ok && inline.text) return { doc: { url, title: inline.title ?? url, text: inline.text } };
+    return { failure: { fetch: readFailure(inline.reason) } };
+  }
   const hit = deps.fetchImpl ? await fetchDoc(url, deps.fetchImpl) : await fetchDoc(url);
   if (hit.ok && hit.text) {
     const title = hit.title?.trim() || url;
@@ -123,6 +142,7 @@ function readFailure(reason: string | undefined): string {
   if (!reason) return 'unavailable';
   if (/^http-\d{3}$/.test(reason)) return reason;
   if (reason === 'timeout' || reason === 'non-html' || reason === 'too-short' || reason === 'no-tab') return reason;
+  if (reason === 'missing-inline' || reason === 'unsupported-charset') return reason;
   if (reason.startsWith('network:')) return 'network';
   if (reason.startsWith('render:')) return 'render-error';
   return 'unavailable';

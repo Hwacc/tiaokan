@@ -1,12 +1,38 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgreementCollector } from '../../src/adapters/collectAgreements';
+import { jdAgreementText, readJdSections } from '../../src/adapters/agreements/sites/jd';
 
 afterEach(() => {
   document.body.replaceChildren();
 });
 
 describe('agreement collection', () => {
+  it('uses the two JD dialog texts rather than its external links or registration notice', async () => {
+    document.body.innerHTML = `<p>页面表单内容</p><div id="privacyProtocolNew" style="display:none">
+      <div class="protocol-con">
+        <p><a href="https://in.m.jd.com/help/app/register_info.html">《京东用户服务协议》</a></p>
+        <p>注册提示而非协议正文</p>
+        <div><p><strong>京东用户服务协议</strong></p><p>仅属于服务协议。<br>保留换行。</p></div>
+        <div><p><strong>《京东基本功能隐私政策》</strong></p><p>仅属于隐私政策。</p></div>
+      </div><div>弹窗占位内容</div>
+    </div>`;
+    const page = 'https://reg.jd.com/reg/person?ReturnUrl=https%3A//www.jd.com/';
+    const url = vi.spyOn(document, 'URL', 'get').mockReturnValue(page);
+    try {
+      const { links } = await createAgreementCollector(document, () => false)(true);
+      expect(links.map(({ href }) => href)).toEqual([`${page}#clause-eye-jd-terms`, `${page}#clause-eye-jd-privacy`]);
+      const sections = readJdSections(document);
+      const [terms, privacy] = links.map(({ href }) => jdAgreementText(sections, href)?.text);
+      expect(terms).toContain('仅属于服务协议。\n保留换行。');
+      expect(terms).not.toMatch(/注册提示|隐私政策/);
+      expect(privacy).toContain('仅属于隐私政策。');
+      expect(privacy).not.toMatch(/服务协议|占位内容/);
+      expect(jdAgreementText(sections, 'https://reg.jd.com/reg/person#clause-eye-jd-terms')).toBeUndefined();
+    } finally {
+      url.mockRestore();
+    }
+  });
   it('counts three addressless anchors near consent without clicking them', async () => {
     document.body.innerHTML = `<section><input type="password"><div id="TANGRAM__PSP_4__isAgreeWrapper">
       <a target="_blank"><span>《用户协议》</span></a>

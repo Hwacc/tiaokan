@@ -20,12 +20,23 @@ export interface Result {
   schemaVersion: 1;
   docHash: string;              // sha256(normalizedText)
   taxonomyVersion: 'v1';
-  promptVersion: 'v1';
+  promptVersion: 'v1' | 'v2' | 'v3' | 'v4' | 'v5';
   model: string;
   headline: string;             // 一句话结论（≤ 24 字）
   findings: Finding[];          // 恰好 10 条，顺序 = 摘要层排序
   usage?: { promptTokens: number; completionTokens: number };
+  coverage?: AnalysisCoverage;
   createdAt: string;            // ISO
+}
+
+export interface AnalysisCoverage {
+  total: number;
+  completed: number;
+  failed: number;
+}
+
+export interface AnalysisProgress extends AnalysisCoverage {
+  findings: Finding[];
 }
 
 export interface RawDoc {

@@ -119,7 +119,8 @@ export function createAgreementCollector(doc: Document, isVisible: (node: HTMLEl
     const page = doc.URL;
     const anchored = collectAnchors(doc, authPage, isVisible);
     const candidates = authPage ? findCandidates(doc, isVisible) : [];
-    const adapted = resolveSiteAgreements(new URL(page), candidates);
+    const site = authPage ? resolveSiteAgreements(new URL(page), candidates, doc) : { links: [] };
+    const adapted = site.links;
     // Keep synthetic clicks within their old scope; new candidates are read-only.
     const probe = anchored.length === 0 && adapted.length === 0
       ? candidates.filter(({ legacyProbe }) => legacyProbe).slice(0, 4)
@@ -142,7 +143,8 @@ export function createAgreementCollector(doc: Document, isVisible: (node: HTMLEl
       }
       if (batch && doc.URL === page && batch.page === page) resolved = await batch.task;
     }
-    const links = [...new Map([...anchored, ...adapted, ...resolved.values()].map((link) => [link.href, link])).values()];
+    const ordinary = site.exclusive && adapted.length > 0 ? [] : anchored;
+    const links = [...new Map([...adapted, ...ordinary, ...resolved.values()].map((link) => [link.href, link])).values()];
     return {
       links,
       source: adapted.length > 0 ? 'site-adapter' : probe.length > 0 ? 'js-probe' : 'anchors',
@@ -150,7 +152,7 @@ export function createAgreementCollector(doc: Document, isVisible: (node: HTMLEl
         anchored: anchored.length,
         candidates: candidates.length,
         consentCandidates: candidates.filter(({ inConsentArea }) => inConsentArea).length,
-        unresolved: candidates.length - adapted.length - resolved.size,
+        unresolved: Math.max(0, candidates.length - adapted.length - resolved.size),
       },
     } as const;
   };

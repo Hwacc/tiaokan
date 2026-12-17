@@ -38,10 +38,14 @@ interface UrlStat {
   url: string;
   chars: number;
   chunks: number;
+  failedBatches: number;
+  modelAttempts: number;
+  elapsedMs?: number;
+  firstFindingMs?: number;
   present: number;
   notMentioned: number;
-  promptTokens: number;
-  completionTokens: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
   droppedQuotes: number;
 }
 
@@ -76,6 +80,8 @@ async function main(): Promise<void> {
       okDocs += 1;
     } catch (error) {
       failed += 1;
+      totals.promptTokens = null;
+      totals.completionTokens = null;
       console.log(JSON.stringify({ url, error: errorText(error) }));
     }
   }
@@ -87,18 +93,16 @@ async function main(): Promise<void> {
 interface Pipeline {
   fetchDoc: typeof import('../src/adapters/fetchDoc').fetchDoc;
   normalizeText: typeof import('../src/core/normalize').normalizeText;
-  chunk: typeof import('../src/core/chunk').chunk;
   analyze: typeof import('../src/core/index').analyze;
   createLlmCall: typeof import('../src/llm/openaiCompat').createLlmCall;
   validateFindingsPayload: typeof import('../src/llm/openaiCompat').validateFindingsPayload;
-  verifyFinding: typeof import('../src/core/verify').verifyFinding;
+  normalizeQuote: typeof import('../src/core/verify').normalizeQuote;
 }
 
 async function loadPipeline(): Promise<Pipeline> {
-  const [fetchMod, normMod, chunkMod, coreMod, llmMod, verifyMod] = await Promise.all([
+  const [fetchMod, normMod, coreMod, llmMod, verifyMod] = await Promise.all([
     import('../src/adapters/fetchDoc'),
     import('../src/core/normalize'),
-    import('../src/core/chunk'),
     import('../src/core/index'),
     import('../src/llm/openaiCompat'),
     import('../src/core/verify'),
@@ -106,11 +110,10 @@ async function loadPipeline(): Promise<Pipeline> {
   return {
     fetchDoc: fetchMod.fetchDoc,
     normalizeText: normMod.normalizeText,
-    chunk: chunkMod.chunk,
     analyze: coreMod.analyze,
     createLlmCall: llmMod.createLlmCall,
     validateFindingsPayload: llmMod.validateFindingsPayload,
-    verifyFinding: verifyMod.verifyFinding,
+    normalizeQuote: verifyMod.normalizeQuote,
   };
 }
 
@@ -121,18 +124,37 @@ interface RunCfg {
 }
 
 async function runUrl(url: string, dry: boolean, cfg: RunCfg, pipeline: Pipeline): Promise<UrlStat> {
+  const started = performance.now();
   const loaded = dry ? { title: '干跑用户协议', text: DRY_TEXT } : await loadLive(url, pipeline);
   const normalized = pipeline.normalizeText(loaded.text);
-  const pieces = pipeline.chunk(normalized);
-  const dropped = { n: 0 };
+  let droppedQuotes = 0;
+  let modelAttempts = 0;
+  let firstFindingMs: number | undefined;
   const inner: LlmCall = dry
     ? dryLlm
     : pipeline.createLlmCall({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model });
-  const llm = countDroppedQuotes(inner, normalized, dropped, pipeline);
+  const llm: LlmCall = async (args) => {
+    modelAttempts++;
+    const response = await inner(args);
+    const marker = '\n<协议片段>\n';
+    const user = `\n${args.user}`;
+    const body = user.slice(user.indexOf(marker) + marker.length, -'\n</协议片段>'.length);
+    for (const finding of pipeline.validateFindingsPayload(response.json)) {
+      if (finding.verdict !== 'present') continue;
+      const quote = pipeline.normalizeQuote(finding.quote ?? '');
+      if (quote.length < 8 || !body.includes(quote)) droppedQuotes++;
+    }
+    return response;
+  };
 
   const result = await pipeline.analyze(
     { url, title: loaded.title, text: loaded.text, source: 'fetch' },
-    { llm, model: dry ? 'dry-stub' : cfg.model },
+    {
+      llm, model: dry ? 'dry-stub' : cfg.model,
+      onProgress: ({ findings }) => {
+        if (findings.length) firstFindingMs ??= Math.round(performance.now() - started);
+      },
+    },
   );
 
   let present = 0;
@@ -145,12 +167,16 @@ async function runUrl(url: string, dry: boolean, cfg: RunCfg, pipeline: Pipeline
   return {
     url,
     chars: normalized.length,
-    chunks: pieces.length,
+    chunks: result.coverage?.total ?? 0,
+    failedBatches: result.coverage?.failed ?? 0,
+    modelAttempts,
+    elapsedMs: Math.round(performance.now() - started),
+    firstFindingMs,
     present,
-    notMentioned,
-    promptTokens: result.usage?.promptTokens ?? 0,
-    completionTokens: result.usage?.completionTokens ?? 0,
-    droppedQuotes: dropped.n,
+    notMentioned: result.coverage?.failed ? 0 : notMentioned,
+    promptTokens: result.usage?.promptTokens ?? null,
+    completionTokens: result.usage?.completionTokens ?? null,
+    droppedQuotes,
   };
 }
 
@@ -160,23 +186,6 @@ async function loadLive(url: string, pipeline: Pipeline): Promise<{ title: strin
     throw new Error(fetched.reason ?? 'fetch-failed');
   }
   return { title: fetched.title ?? '', text: fetched.text };
-}
-
-/** 对比校验前的 present 条数与 verifyFinding 通过数。不改 analyze 的签名。 */
-function countDroppedQuotes(
-  inner: LlmCall,
-  normalized: string,
-  dropped: { n: number },
-  pipeline: Pipeline,
-): LlmCall {
-  return async (args) => {
-    const result = await inner(args);
-    for (const finding of pipeline.validateFindingsPayload(result.json)) {
-      if (finding.verdict !== 'present') continue;
-      if (pipeline.verifyFinding(finding, normalized) === null) dropped.n += 1;
-    }
-    return result;
-  };
 }
 
 const dryLlm: LlmCall = async () => ({
@@ -200,12 +209,14 @@ const dryLlm: LlmCall = async () => ({
 });
 
 function printSummary(docs: number, totals: UrlStat): void {
+  console.log(`合计 ${docs} 份 · chars ${totals.chars} · chunks ${totals.chunks} · failedBatches ${totals.failedBatches} · modelAttempts ${totals.modelAttempts} · present ${totals.present} · notMentioned ${totals.notMentioned} · promptTokens ${totals.promptTokens ?? '未知'} · completionTokens ${totals.completionTokens ?? '未知'} · droppedQuotes ${totals.droppedQuotes}`);
+  if (docs === 0 || totals.promptTokens === null || totals.completionTokens === null) {
+    console.log('估算成本未知：没有完整的 token 用量。');
+    return;
+  }
   const cost = estimateCny(totals.promptTokens, totals.completionTokens);
-  const perThousand = docs === 0 ? 0 : (cost / docs) * 1000;
+  const perThousand = (cost / docs) * 1000;
   const note = `输入 ¥${PRICE.inputPerMillion}/百万 token、输出 ¥${PRICE.outputPerMillion}/百万 token，可改常量/占位`;
-  console.log(
-    `合计 ${docs} 份 · chars ${totals.chars} · chunks ${totals.chunks} · present ${totals.present} · notMentioned ${totals.notMentioned} · promptTokens ${totals.promptTokens} · completionTokens ${totals.completionTokens} · droppedQuotes ${totals.droppedQuotes}`,
-  );
   console.log(`估算成本 ¥${cost.toFixed(6)}（${note}）`);
   console.log(`按每千份协议外推（未命中缓存）¥${perThousand.toFixed(6)}`);
 }
@@ -221,6 +232,8 @@ function emptyStat(url: string): UrlStat {
     url,
     chars: 0,
     chunks: 0,
+    failedBatches: 0,
+    modelAttempts: 0,
     present: 0,
     notMentioned: 0,
     promptTokens: 0,
@@ -232,10 +245,12 @@ function emptyStat(url: string): UrlStat {
 function addStat(target: UrlStat, item: UrlStat): void {
   target.chars += item.chars;
   target.chunks += item.chunks;
+  target.failedBatches += item.failedBatches;
+  target.modelAttempts += item.modelAttempts;
   target.present += item.present;
   target.notMentioned += item.notMentioned;
-  target.promptTokens += item.promptTokens;
-  target.completionTokens += item.completionTokens;
+  target.promptTokens = target.promptTokens === null || item.promptTokens === null ? null : target.promptTokens + item.promptTokens;
+  target.completionTokens = target.completionTokens === null || item.completionTokens === null ? null : target.completionTokens + item.completionTokens;
   target.droppedQuotes += item.droppedQuotes;
 }
 

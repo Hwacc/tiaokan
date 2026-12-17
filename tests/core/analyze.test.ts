@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { buildUserPrompt, SYSTEM_PROMPT } from '../../src/llm/prompts';
 import { analyze, type LlmCall } from '../../src/core/index';
-import { chunk } from '../../src/core/chunk';
+import { batchChunks } from '../../src/core/chunk';
+import { LlmResponseError } from '../../src/llm/openaiCompat';
 import { sha256Hex } from '../../src/core/hash';
 import { normalizeText } from '../../src/core/normalize';
 import { CLASS_ORDER } from '../../src/core/taxonomy';
 import type { RawDoc } from '../../src/core/types';
 
 const text = [
-  '第一条 我们可能将您的个人信息共享给第三方合作伙伴。',
-  '第二条 平台可随时修改本协议且您继续使用即视为同意。',
+  '第一条 我们可能将您的个人信息共享给第三方合作伙伴。' + '第一部分补充说明。'.repeat(160),
+  '第二条 平台可随时修改本协议且您继续使用即视为同意。' + '第二部分补充说明。'.repeat(160),
 ].join('\n');
 
 const realQuote = '我们可能将您的个人信息共享给第三方合作伙伴';
@@ -50,7 +51,7 @@ function routedLlm(
 describe('analyze', () => {
   it('keeps a verbatim quote, drops a rewritten one, and sums usage', async () => {
     const normalized = normalizeText(text);
-    const pieces = chunk(normalized);
+    const pieces = batchChunks(normalized);
     expect(pieces).toHaveLength(2);
 
     const { llm, users } = routedLlm(async () => ({
@@ -67,15 +68,16 @@ describe('analyze', () => {
 
     const result = await analyze(doc, { llm, model: 'stub-model' });
 
-    expect(users).toEqual(pieces.map((piece) => buildUserPrompt(piece.text)));
+    expect(users).toEqual([pieces[0], pieces[1], pieces[1]].map((piece) => buildUserPrompt(piece.text)));
     expect(result.docHash).toBe(await sha256Hex(normalized));
     expect(result).toMatchObject({
       schemaVersion: 1,
       taxonomyVersion: 'v1',
-      promptVersion: 'v1',
+      promptVersion: 'v5',
       model: 'stub-model',
-      headline: '数据共享给第三方',
-      usage: { promptTokens: 17, completionTokens: 6 },
+      headline: '扫描不完整',
+      coverage: { total: 2, completed: 1, failed: 1 },
+      usage: { promptTokens: 24, completionTokens: 8 },
     });
     expect(Math.abs(Date.parse(result.createdAt) - Date.now())).toBeLessThan(5_000);
     expect(result.findings).toHaveLength(10);
@@ -113,15 +115,15 @@ describe('analyze', () => {
     );
   });
 
-  it('continues after a partial chunk failure and keeps that chunk out of usage', async () => {
+  it('continues after a partial batch failure but does not guess the failed attempts’ usage', async () => {
     const { llm } = routedLlm(async () => {
       throw new Error('chunk down');
     });
     const result = await analyze(doc, { llm, model: 'partial' });
     expect(result.model).toBe('partial');
     expect(result.findings.filter((finding) => finding.verdict === 'present')).toHaveLength(1);
-    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 4 });
-    expect(result).not.toHaveProperty('failedChunks');
+    expect(result.usage).toBeUndefined();
+    expect(result.coverage).toEqual({ total: 2, completed: 1, failed: 1 });
   });
 
   it('omits usage when a successful chunk does not report it', async () => {
@@ -172,7 +174,7 @@ describe('analyze', () => {
 
     const changed = result.findings.find((finding) => finding.class === 'unilateral_change');
     expect(changed).toMatchObject({ verdict: 'present', quote });
-    expect(result.usage).toEqual({ promptTokens: 18, completionTokens: 7 });
+    expect(result.usage).toBeUndefined();
   });
 
   it('skips a chunk after both attempts throw', async () => {
@@ -203,15 +205,15 @@ describe('analyze', () => {
     expect(result.findings.find((finding) => finding.class === 'unilateral_change')).toMatchObject({
       verdict: 'not_mentioned',
     });
-    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 4 });
+    expect(result.usage).toBeUndefined();
   });
 
   it('runs at most three chunk calls at once', async () => {
     const lines = ['一', '二', '三', '四'].map(
-      (n, index) => `第${n}条 这是第${index + 1}块的正文，用来占住一个请求。`,
+      (n) => `第${n}条 ` + '这是用来占住一个请求的正文。'.repeat(100),
     );
     const body = lines.join('\n');
-    expect(chunk(normalizeText(body))).toHaveLength(4);
+    expect(batchChunks(normalizeText(body))).toHaveLength(4);
 
     let inFlight = 0;
     let maxInFlight = 0;
@@ -226,5 +228,38 @@ describe('analyze', () => {
     const result = await analyze({ ...doc, text: body }, { llm });
     expect(maxInFlight).toBe(3);
     expect(result.usage).toEqual({ promptTokens: 4, completionTokens: 4 });
+  });
+
+  it('packs short numbered clauses and counts retries without accepting malformed replies as empty', async () => {
+    const short = `第一条 ${realQuote}。\n第二条 适用范围。`;
+    const calls: string[] = [];
+    const llm: LlmCall = async ({ user }) => {
+      calls.push(user);
+      if (calls.length === 1) throw new LlmResponseError('incomplete model response', { promptTokens: 8, completionTokens: 3 });
+      return { json: { findings: [] }, usage: { promptTokens: 8, completionTokens: 2 } };
+    };
+    const result = await analyze({ ...doc, text: short }, { llm });
+    expect(calls).toEqual([buildUserPrompt(short), buildUserPrompt(short)]);
+    expect(result.coverage).toEqual({ total: 1, completed: 1, failed: 0 });
+    expect(result.usage).toEqual({ promptTokens: 16, completionTokens: 5 });
+    await expect(analyze({ ...doc, text: short }, { llm: async () => ({ json: {} }) })).rejects.toThrow('invalid findings payload');
+  });
+
+  it('does not verify a quote from a different batch and publishes verified intermediate findings', async () => {
+    const snapshots: Array<{ completed: number; quotes: Array<string | undefined> }> = [];
+    const llm: LlmCall = async ({ user }) => ({
+      json: { findings: [{ class: user.includes('第二条') ? 'unilateral_change' : 'data_sharing', verdict: 'present', quote: realQuote }] },
+    });
+    const result = await analyze(doc, {
+      llm,
+      onProgress: (progress) => snapshots.push({
+        completed: progress.completed,
+        quotes: progress.findings.map((finding) => finding.quote),
+      }),
+    });
+    expect(snapshots[0]).toEqual({ completed: 0, quotes: [] });
+    expect(snapshots).toContainEqual({ completed: 1, quotes: [realQuote] });
+    expect(result.coverage).toEqual({ total: 2, completed: 1, failed: 1 });
+    expect(result.findings.filter((finding) => finding.verdict === 'present')).toHaveLength(1);
   });
 });

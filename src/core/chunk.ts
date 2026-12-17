@@ -9,8 +9,24 @@ const MAX_CHARS = 2000;
 /** 句号仍切不开时允许的单块上限（验收：≤ 2100）。 */
 const HARD_CAP = 2100;
 
-const BOUNDARY_RE =
-  /^(?:第[一二三四五六七八九十百]+条|【[^】]*】|\d+[.、]|[一二三四五六七八九十]+、)/;
+const SECTION_MARKERS: Array<[RegExp, number]> = [
+  [/^(?:第[一二三四五六七八九十百\d]+[章条]|[一二三四五六七八九十]+、)/, 0],
+  [/^[（(][一二三四五六七八九十]+[）)]/, 1],
+  [/^\d+(?:\.\d+)*(?=$|[.、\s])/, 2],
+  [/^[（(]\d+[）)]/, 4],
+  [/^【[^】]+】/, 5],
+];
+
+function sectionMarker(line: string): { level: number; title: string } | undefined {
+  for (const [pattern, base] of SECTION_MARKERS) {
+    const match = pattern.exec(line);
+    if (!match) continue;
+    const marker = match[0];
+    if (base === 2 && /^\d+$/.test(marker) && !/^[.、)]/.test(line.slice(marker.length))) continue;
+    const level = base === 2 ? Math.min(4, base + marker.split('.').length - 1) : base;
+    return { level, title: (base === 5 ? marker : line.split(/[。；;！？!?]/, 1)[0]).slice(0, 80) };
+  }
+}
 
 interface Unit {
   start: number;
@@ -21,16 +37,112 @@ interface Unit {
 
 /**
  * 按条款边界切块。调用方须先 normalize；本函数不改写字符。
- * 行内遇到「第…条 / 【…】」，或行首遇到编号、中文序号，则另起一块；
+ * 仅行首条款标记另起一块，行内引用保留在原句中；
  * 块内合并到 ≤ 2000 字，超长先按「。」切，仍超长再硬切。
  */
 export function chunk(text: string): Chunk[] {
   if (text.length === 0) return [];
-  return mergeUnits(collectUnits(text)).map((range) => ({
+  return chunkRanges(text).map((range) => ({
     start: range.start,
     end: range.end,
     text: text.slice(range.start, range.end),
   }));
+}
+
+function chunkRanges(text: string): Unit[] {
+  return mergeUnits(collectUnits(text));
+}
+
+const BATCH_BODY_BUDGET = 4600;
+const CONTEXT_TAIL = 100;
+
+export interface Batch extends Chunk {
+  heading?: string;
+}
+
+interface Section {
+  start: number;
+  end: number;
+  headingEnd: number;
+  level: number;
+  title: string;
+  children: Section[];
+}
+
+function sectionTree(text: string): Section {
+  const root: Section = { start: 0, end: text.length, headingEnd: 0, level: -1, title: '', children: [] };
+  const stack = [root];
+  for (const match of text.matchAll(/[^\n]+(?:\n|$)/g)) {
+    const marker = sectionMarker(match[0].trim());
+    if (!marker) continue;
+    const start = match.index;
+    while (stack.at(-1)!.level >= marker.level) stack.pop()!.end = start;
+    const section: Section = {
+      ...marker, start, end: text.length, headingEnd: start + match[0].length, children: [],
+    };
+    stack.at(-1)!.children.push(section);
+    stack.push(section);
+  }
+  return root;
+}
+
+interface BatchUnit {
+  start: number;
+  end: number;
+  context: string[];
+  continuation: boolean;
+}
+
+function batchUnits(text: string): BatchUnit[] {
+  const units: BatchUnit[] = [];
+  function visit(section: Section, ancestors: string[]): void {
+    const { start, end, headingEnd, title, children } = section;
+    if (start === end) return;
+    if (estimateTokens(text.slice(start, end)) <= BATCH_BODY_BUDGET) {
+      units.push({ start, end, context: ancestors, continuation: false });
+      return;
+    }
+
+    const introEnd = children[0]?.start ?? end;
+    const path = title ? [...ancestors, title] : ancestors;
+    const lead = children.length ? text.slice(headingEnd, introEnd).trim().split(/\n+/).at(-1)?.trim() : undefined;
+    for (const piece of chunkRanges(text.slice(start, introEnd))) {
+      units.push({
+        start: start + piece.start,
+        end: start + piece.end,
+        context: piece.start ? path : ancestors,
+        continuation: piece.start > 0,
+      });
+    }
+    const childContext = lead && lead.length <= 240 && /[:：]$/.test(lead) ? [...path, lead] : path;
+    for (const child of children) visit(child, childContext);
+  }
+  visit(sectionTree(text), []);
+  return units;
+}
+
+export function batchChunks(text: string): Batch[] {
+  const batches: Batch[] = [];
+  for (const piece of batchUnits(text)) {
+    const previous = batches.at(-1);
+    if (previous && estimateTokens(text.slice(previous.start, piece.end)) <= BATCH_BODY_BUDGET) {
+      previous.end = piece.end;
+      previous.text = text.slice(previous.start, piece.end);
+      continue;
+    }
+    let first = previous && piece.continuation ? Math.max(previous.start, piece.start - CONTEXT_TAIL) : piece.start;
+    if (first < piece.start && /[\uDC00-\uDFFF]/.test(text[first])) first++;
+    const batch: Batch = { start: first, end: piece.end, text: text.slice(first, piece.end) };
+    if (piece.context.length) batch.heading = piece.context.join('\n');
+    batches.push(batch);
+  }
+  return batches;
+}
+
+function estimateTokens(text: string): number {
+  let weight = 0;
+  for (let i = 0; i < text.length; i++) weight += text.charCodeAt(i) < 128 ? 1 : 2;
+  return weight;
 }
 
 function collectUnits(text: string): Unit[] {
@@ -60,24 +172,7 @@ function pushLine(
     return;
   }
 
-  const starts = boundaryIndexes(body);
-  for (let s = 0; s < starts.length; s++) {
-    const relStart = starts[s];
-    const relEnd = s + 1 < starts.length ? starts[s + 1] : body.length;
-    const fragment = body.slice(relStart, relEnd);
-    const absStart = lineStart + relStart;
-    const absEnd = s === starts.length - 1 ? lineEnd : lineStart + relEnd;
-    appendSized(fragment, absStart, absEnd, BOUNDARY_RE.test(fragment), units);
-  }
-}
-
-function boundaryIndexes(body: string): number[] {
-  const indexes = [0];
-  const re = /【[^】]*】|第[一二三四五六七八九十百]+条/g;
-  for (let match = re.exec(body); match; match = re.exec(body)) {
-    if (match.index > 0) indexes.push(match.index);
-  }
-  return indexes;
+  appendSized(body, lineStart, lineEnd, sectionMarker(body.trimStart()) !== undefined, units);
 }
 
 function appendSized(
@@ -100,7 +195,8 @@ function appendSized(
     let cursor = offset;
     while (cursor < sentenceEnd) {
       const remaining = sentenceEnd - cursor;
-      const take = remaining <= HARD_CAP ? remaining : MAX_CHARS;
+      let take = remaining <= HARD_CAP ? remaining : MAX_CHARS;
+      if (take < remaining && /[\uDC00-\uDFFF]/.test(fragment[cursor + take])) take--;
       const pieceEnd = cursor + take;
       units.push({
         start: absStart + cursor,
@@ -114,12 +210,12 @@ function appendSized(
   }
 }
 
-function mergeUnits(units: Unit[]): Array<{ start: number; end: number }> {
-  const merged: Array<{ start: number; end: number }> = [];
-  let current: { start: number; end: number } | null = null;
+function mergeUnits(units: Unit[]): Unit[] {
+  const merged: Unit[] = [];
+  let current: Unit | null = null;
   for (const unit of units) {
     if (!current) {
-      current = { start: unit.start, end: unit.end };
+      current = { ...unit };
       continue;
     }
     const combined = current.end - current.start + (unit.end - unit.start);
@@ -128,7 +224,7 @@ function mergeUnits(units: Unit[]): Array<{ start: number; end: number }> {
       continue;
     }
     merged.push(current);
-    current = { start: unit.start, end: unit.end };
+    current = { ...unit };
   }
   if (current) merged.push(current);
   return merged;

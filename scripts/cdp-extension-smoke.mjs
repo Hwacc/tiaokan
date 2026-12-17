@@ -61,6 +61,8 @@ fs.writeFileSync(path.join(testDist, 'manifest.json'), JSON.stringify(manifest, 
 const prompts = [];
 const requestedDocs = [];
 const termsResponse = Promise.withResolvers();
+const partialQuote = '我们可能会与第三方共享您的个人数据';
+const partialResponse = Promise.withResolvers();
 const server = http.createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (pathname === '/chat/completions' && req.method === 'POST') {
@@ -69,8 +71,12 @@ const server = http.createServer(async (req, res) => {
     const prompt = JSON.parse(data).messages.find(({ role }) => role === 'user').content;
     prompts.push(prompt);
     if (prompt.includes('TERMS-FIXTURE')) await termsResponse.promise;
+    if (prompt.includes('PARTIAL-FAIL')) await partialResponse.promise;
+    const result = prompt.includes('PARTIAL-FAIL') ? { finish_reason: 'length' } : {};
+    const findings = prompt.includes(partialQuote)
+      ? [{ class: 'data_sharing', verdict: 'present', quote: partialQuote }] : [];
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ choices: [{ message: { content: '{"findings":[]}' } }] }));
+    res.end(JSON.stringify({ choices: [{ ...result, message: { content: JSON.stringify({ findings }) } }] }));
     return;
   }
   if (pathname.startsWith('/fixture-')) requestedDocs.push(pathname);
@@ -255,8 +261,8 @@ if (workerTarget) {
   let liveTarget = await findLivePopup();
   if (liveTarget) {
     let livePopup = await connect(liveTarget.webSocketDebuggerUrl);
-    const evalPopup = async (expression) => (await livePopup.send('Runtime.evaluate', {
-      expression, returnByValue: true,
+    const evalPopup = async (expression, awaitPromise = false) => (await livePopup.send('Runtime.evaluate', {
+      expression, returnByValue: true, awaitPromise,
     })).result?.result?.value;
     const diagnostics = await waitFor(async () => {
       const state = await evalPopup(`({heading: document.querySelector('#body h3')?.textContent,
@@ -293,7 +299,7 @@ if (workerTarget) {
       liveTarget = await waitFor(async () => (await debugTargets()).find((target) => target.id === result?.targetId));
       if (liveTarget) {
         livePopup = await connect(liveTarget.webSocketDebuggerUrl);
-        const loading = await waitFor(() => evalPopup(`Boolean(document.querySelector('#agreement-select:disabled') && document.querySelector('.prog'))`));
+        const loading = await waitFor(() => evalPopup(`Boolean(document.querySelector('#agreement-select:disabled') && document.querySelector('.prog')?.textContent.includes('0/1'))`));
         const duplicate = await waitFor(() => prompts.length > 2, 900, 100);
         check('解析未完成时关闭并重开面板，不重复发模型请求', Boolean(started && loading && !duplicate));
       } else {
@@ -329,6 +335,43 @@ if (workerTarget) {
       } else {
         check('历史档案列表展示已解析的协议', false);
       }
+      const refresh = () => evalPopup(`document.querySelector('[data-action="refresh-report"]').click()`);
+      const policyReads = () => requestedDocs.filter((url) => url === '/fixture-policy.html').length;
+      const readsBefore = policyReads();
+      await refresh();
+      check('重新读取后，正文未变则不再调用模型', Boolean(await waitFor(() => evalPopup(
+        `document.querySelector('.diagnostics pre')?.textContent.includes('使用当前协议的缓存报告') && !document.querySelector('[data-action="refresh-report"]')`,
+      ))) && policyReads() > readsBefore && prompts.length === 2);
+      fs.writeFileSync(path.join(fixtures, 'fixture-policy.html'), `<!doctype html><meta charset="utf-8"><title>隐私政策样例</title><p>${'PRIVACY-FIXTURE-REVISED '.repeat(20)}</p>`);
+      await select(0);
+      await showsDoc('用户协议样例');
+      await select(1);
+      await showsDoc('隐私政策样例');
+      await refresh();
+      check('同一 URL 的正文变化后不复用旧报告', Boolean(await waitFor(() => prompts[2]?.includes('PRIVACY-FIXTURE-REVISED'))) &&
+        Boolean(await showsDoc('隐私政策样例')) && prompts.length === 3);
+      const reportKey = JSON.stringify(`report:127.0.0.1:${base}/fixture-policy.html`);
+      const readHash = () => evalPopup(`chrome.storage.local.get(${reportKey}).then(data => data[${reportKey}].result.docHash)`, true);
+      const previousHash = await readHash();
+      fs.writeFileSync(path.join(fixtures, 'fixture-policy.html'), `<!doctype html><meta charset="utf-8"><title>隐私政策样例</title>
+        <p>第一条 ${partialQuote}。${'数据使用补充说明。'.repeat(160)}</p>
+        <p>第二条 PARTIAL-FAIL。${'数据保存补充说明。'.repeat(160)}</p>`);
+      await select(0);
+      await showsDoc('用户协议样例');
+      await select(1);
+      await showsDoc('隐私政策样例');
+      await refresh();
+      try {
+        check('扫描期间显示已核验原文，不提前下结论', Boolean(await waitFor(() => evalPopup(
+          `document.querySelector('.prog')?.textContent.includes('1/2') &&
+           document.body.textContent.includes(${JSON.stringify(partialQuote)}) && !document.querySelector('.verdict')`,
+        ))));
+      } finally {
+        partialResponse.resolve();
+      }
+      check('扫描不完整不覆盖旧缓存，也不把未确认显示为未提及', Boolean(await waitFor(() => evalPopup(
+        `document.querySelector('.verdict')?.textContent === '扫描不完整' && document.querySelector('.verdict-sub')?.textContent.includes('未确认')`,
+      ))) && Boolean(previousHash) && await readHash() === previousHash);
       livePopup.ws.close();
       await browser.send('Target.closeTarget', { targetId: liveTarget.id });
     }
@@ -359,7 +402,7 @@ if (workerTarget) {
           cachedState && cachedState.docs.includes('用户协议样例') &&
           cachedState.diag.includes('使用当前协议的缓存报告') &&
           !cachedState.diag.includes('未配置 API key') &&
-          prompts.length === 2
+          prompts.length === 6
         ), cachedState?.diag.replaceAll('\n', ' | ').slice(0, 140));
         await evalNoKey(`(() => {
           const s = document.querySelector('#agreement-select');
@@ -373,7 +416,7 @@ if (workerTarget) {
           const s = await popupState();
           return s?.banner.includes('API key') && s.onboard ? s : null;
         }, 12000);
-        check('未配置 API key 且无缓存时回退到填写页', Boolean(missState) && prompts.length === 2, missState?.banner);
+        check('未配置 API key 且无缓存时回退到填写页', Boolean(missState) && prompts.length === 6, missState?.banner);
         // 点「先看看」后切换协议：不再被弹回 onboard；已缓存协议仍可看，未缓存协议停在缺少 key 状态
         await evalNoKey(`document.querySelector('[data-action="skip"]').click()`);
         const skipped = await waitFor(async () => {
@@ -396,7 +439,7 @@ if (workerTarget) {
         const cachedAfterSkip = await waitFor(() => evalNoKey(
           `Boolean(document.querySelector('.verdict') && document.querySelector('.docs')?.textContent.includes('用户协议样例'))`,
         ), 5000);
-        check('跳过 onboard 后切换协议仍可查看已缓存报告', Boolean(cachedAfterSkip) && prompts.length === 2);
+        check('跳过 onboard 后切换协议仍可查看已缓存报告', Boolean(cachedAfterSkip) && prompts.length === 6);
         noKeyPopup.ws.close();
         await browser.send('Target.closeTarget', { targetId: noKeyTarget.id });
       } else {

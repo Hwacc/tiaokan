@@ -1,5 +1,9 @@
 import { html, render } from 'lit-html';
 import { createAgreementCollector } from '../adapters/collectAgreements';
+import { isJdInlineAgreement, jdAgreementText, readJdSections } from '../adapters/agreements/sites/jd';
+import { batchChunks } from '../core/chunk';
+import { normalizeText } from '../core/normalize';
+import { buildUserPrompt, SYSTEM_PROMPT } from '../llm/prompts';
 import { detectTier, type PageFacts, type Tier } from '../adapters/detect';
 import { PILL_CSS, pillHtml } from '../adapters/pill';
 import { loadSettings } from '../storage/settings';
@@ -375,12 +379,33 @@ function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, send
     return;
   }
   if (!message || typeof message !== 'object') return;
-  if ((message as { type?: unknown }).type !== 'COLLECT_LINKS') return;
+  const request = message as { type?: unknown; diagnose?: unknown };
+  if (request.type !== 'COLLECT_LINKS') return;
   void (async () => {
     try {
       const tier = detectTier(collectFacts());
+      const collected = await resolveLinks(isAuthTier(tier));
+      if (import.meta.env.MODE === 'development' && request.diagnose === true) {
+        const links = collected.links.filter(({ href }) => isJdInlineAgreement(href));
+        if (links.length > 0) {
+          const extracted = readJdSections();
+          for (const { href } of links) {
+            const agreement = jdAgreementText(extracted, href);
+            if (!agreement) continue;
+            const normalized = normalizeText(agreement.text);
+            const batches = batchChunks(normalized);
+            console.groupCollapsed(`[clause-eye] ${agreement.title} · ${normalized.length} 字符 · ${batches.length} 批`);
+            console.log('提取正文', agreement.text);
+            console.log('系统提示词（每批相同）', SYSTEM_PROMPT);
+            batches.forEach((batch, index) => {
+              console.log(`请求 ${index + 1}/${batches.length} [${batch.start}, ${batch.end})`, buildUserPrompt(batch.text, batch.heading));
+            });
+            console.groupEnd();
+          }
+        }
+      }
       sendResponse({
-        ...await resolveLinks(isAuthTier(tier)),
+        ...collected,
         ok: true,
         title: document.title,
         url: location.href,
