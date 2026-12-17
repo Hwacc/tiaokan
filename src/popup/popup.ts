@@ -109,7 +109,7 @@ function boot(): void {
     const target = event.target;
     if (target instanceof HTMLSelectElement && target.id === 'agreement-select' && target.value !== '') {
       void selectAgreement(Number(target.value)).catch((error: unknown) => {
-        console.warn('[tiaokan]', error);
+        console.warn('[clause-eye]', error);
         showAnalysisError('无法读取解析结果。');
       });
     }
@@ -167,7 +167,7 @@ async function openWelcome(): Promise<void> {
     state.settings = await loadSettings();
     state.hostGranted = await hasHostPermission();
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
   }
   state.screen = 'welcome';
   render();
@@ -195,7 +195,7 @@ async function openLive(): Promise<void> {
     }
     await runAnalyzeFromPage();
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     state.error = error instanceof Error ? error.message : '没有打开成功。';
     state.screen = 'empty';
     state.home = 'empty';
@@ -328,7 +328,7 @@ async function handle(action: string, el: HTMLElement): Promise<void> {
         return;
     }
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     view.error = error instanceof Error ? error.message : '没有完成。';
     if (view.screen === 'loading') view.screen = 'empty';
     render();
@@ -351,7 +351,7 @@ async function onTab(tab: string | undefined): Promise<void> {
         state.history = history;
       } catch (error) {
         if (token !== historyToken) return;
-        console.warn('[tiaokan]', error);
+        console.warn('[clause-eye]', error);
         archive.error = '无法读取本地档案。';
       }
       render();
@@ -445,8 +445,8 @@ async function welcomeStart(): Promise<void> {
   state.hostGranted = await hasHostPermission();
   state.error = '';
   state.notice = granted
-    ? '✓ 已开启。打开任意注册 / 登录页，右下角会出现条看提醒。'
-    : '未授权站点访问。之后可在条看设置里重新授权，或把协议正文贴进面板解析。';
+    ? '✓ 已开启。打开任意注册 / 登录页，右下角会出现条目提醒。'
+    : '未授权站点访问。之后可在条目设置里重新授权，或把协议正文贴进面板解析。';
   state.screen = 'welcome';
   render();
 }
@@ -491,7 +491,7 @@ async function runAnalyzeFromPage(): Promise<void> {
   try {
     links = await collectFromTab();
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     if (token !== analyzeToken) return;
     if (DEV_DIAGNOSTICS) diagnostics.push('备用链接扫描失败。');
     state.error = '读不到这页的链接。可以改用粘贴文本。';
@@ -531,7 +531,7 @@ async function selectAgreement(index: number): Promise<void> {
       type: 'ANALYZE', docUrl: agreement.href, url: state.url, title: state.title, diagnose: DEV_DIAGNOSTICS,
     });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     if (token !== analyzeToken) return;
     if (DEV_DIAGNOSTICS) diagnostics.push('分析服务没有响应。');
     showAnalysisError('无法连接解析服务。');
@@ -686,7 +686,7 @@ async function openHistory(host: string, docUrl: string): Promise<void> {
     payload = isDemo() ? demoPayload() : await getLast(host, docUrl);
   } catch (error) {
     if (token !== historyToken) return;
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     archive.error = '无法读取这份档案。';
     render();
     return;
@@ -812,8 +812,8 @@ function gateHtml(): TemplateResult {
   return html`<div class="center">
   <h3>开始读这页的协议</h3>
   <p class="gate-note"><b>${name}</b> · 注册页</p>
-  <p>条看需要读取网站内容的权限，才能识别登录页的协议链接并读取协议正文。</p>
-  <p>点击后 Chrome 会提示「读取和更改您在所有网站上的所有数据」——这是所有站点权限的统一措辞。条看只读取你选择解析的协议，不记录浏览历史。</p>
+  <p>条目需要读取网站内容的权限，才能识别登录页的协议链接并读取协议正文。</p>
+  <p>点击后 Chrome 会提示「读取和更改您在所有网站上的所有数据」——这是所有站点权限的统一措辞。条目只读取你选择解析的协议，不记录浏览历史。</p>
   <button class="btn primary" type="button" data-action="start-analyze">授权并开始解析 →</button>
   <p>拒绝的话仍可把协议正文粘贴到面板里解析。</p>
 </div>`;
@@ -854,7 +854,7 @@ async function requestHostPermission(): Promise<boolean> {
   try {
     return await chrome.permissions.request({ origins: [HOST_ORIGIN] });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     return false;
   }
 }
@@ -884,7 +884,7 @@ async function collectFromTab(): Promise<AnchorLike[]> {
     }
     if (DEV_DIAGNOSTICS) diagnostics.push('页面脚本未能收集链接，改用备用扫描。');
   } catch (error) {
-    console.warn('[tiaokan] COLLECT_LINKS', error);
+    console.warn('[clause-eye] COLLECT_LINKS', error);
     if (DEV_DIAGNOSTICS) diagnostics.push('页面脚本未响应，改用备用扫描。');
   }
   const [injected] = await chrome.scripting.executeScript({

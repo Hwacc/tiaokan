@@ -34,7 +34,7 @@ function isConsentArea(node: HTMLElement): boolean {
 function findCandidates(doc: Document, isVisible: (node: HTMLElement) => boolean): Candidate[] {
   const candidates: Candidate[] = [];
   for (const node of doc.querySelectorAll<HTMLElement>(`a, ${LEGACY_TAGS}`)) {
-    if (node.closest('footer, [role="contentinfo"], [data-tiaokan-pill]')) continue;
+    if (node.closest('footer, [role="contentinfo"], [data-clause-eye-pill]')) continue;
     const text = node.textContent?.trim() ?? '';
     const legacyText = LEGACY_TEXT.test(text);
     if (!text || text.length > 60 || (!legacyText && !EXTRA_TEXT.test(text))) continue;
@@ -95,19 +95,19 @@ async function probeWindowOpen(doc: Document, nodes: Candidate[]): Promise<Map<H
   const page = doc.URL;
   for (const { node, text } of nodes) {
     if (doc.URL !== page || !node.isConnected) break;
-    delete root.dataset.tiaokanOpened;
-    root.dataset.tiaokanSuppressOpen = '1';
+    delete root.dataset.clauseEyeOpened;
+    root.dataset.clauseEyeSuppressOpen = '1';
     try {
       node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view }));
       await new Promise<void>((resolve) => view.setTimeout(resolve, PROBE_WAIT_MS));
-      const raw = root.getAttribute('data-tiaokan-opened')?.trim();
+      const raw = root.getAttribute('data-clause-eye-opened')?.trim();
       if (!raw || doc.URL !== page || raw.startsWith('#')) continue;
       if (!URL.canParse(raw, page)) continue;
       const url = new URL(raw, page);
       if (url.protocol === 'http:' || url.protocol === 'https:') found.set(node, { href: url.href, text });
     } finally {
-      delete root.dataset.tiaokanSuppressOpen;
-      delete root.dataset.tiaokanOpened;
+      delete root.dataset.clauseEyeSuppressOpen;
+      delete root.dataset.clauseEyeOpened;
     }
   }
   return found;

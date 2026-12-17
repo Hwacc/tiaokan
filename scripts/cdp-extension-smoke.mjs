@@ -158,7 +158,7 @@ await page.send('Runtime.enable');
 const evalJs = async (expression) => (await page.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))
   .result?.result?.value;
 const nav = async (url, ms = 2500) => { await page.send('Page.navigate', { url }); await sleep(ms); };
-const PILL = `(() => { const h = document.querySelector('[data-tiaokan-pill]'); return h ? (h.shadowRoot ? h.shadowRoot.textContent : '').replace(/\\s+/g, ' ').trim() : null; })()`;
+const PILL = `(() => { const h = document.querySelector('[data-clause-eye-pill]'); return h ? (h.shadowRoot ? h.shadowRoot.textContent : '').replace(/\\s+/g, ' ').trim() : null; })()`;
 const waitFor = async (fn, timeoutMs = 4000, step = 250) => {
   const end = Date.now() + timeoutMs;
   for (;;) {
@@ -198,7 +198,7 @@ const check = (name, ok, detail) => { checks.push({ name, ok, detail }); console
 await nav(`${base}/login.html`);
 const loginPill = await waitFor(async () => {
   const t = await evalJs(PILL);
-  return t && t.includes('条看') ? t : null;
+  return t && t.includes('条目') ? t : null;
 });
 check('login.html 出 pill', Boolean(loginPill), loginPill?.slice(0, 60) ?? 'null');
 await nav(`${base}/login.html`);
@@ -211,7 +211,7 @@ check('article.html 无 pill', (await evalJs(PILL)) === null);
 await nav(`${base}/identifier.html`, 2200);
 const identifierPill = await waitFor(async () => {
   const p = await evalJs(PILL);
-  return p && p.includes('条看') ? p : null;
+  return p && p.includes('条目') ? p : null;
 }, 5000);
 check('aria-label 账号框（Google 登录样式）出 pill', Boolean(identifierPill), identifierPill?.slice(0, 60) ?? 'null');
 
@@ -228,7 +228,7 @@ const before = await evalJs(PILL);
 await evalJs(`document.getElementById('open').click()`);
 const modalPill = await waitFor(async () => {
   const t = await evalJs(PILL);
-  return t && t.includes('条看') ? t : null;
+  return t && t.includes('条目') ? t : null;
 });
 check('modal 点击前无 pill', before === null);
 check('modal 点击后出 pill（两条 span+window.open 协议）', Boolean(modalPill?.includes('2 份协议')), modalPill?.slice(0, 60) ?? 'null');
@@ -415,20 +415,20 @@ if (workerTarget) {
 // 5) popup（demo 模式）真扩展上下文渲染
 await nav(`chrome-extension://${extId}/popup/index.html?demo=1`, 2000);
 const popupText = await evalJs(`document.body ? document.body.innerText : ''`);
-check('popup demo 渲染', typeof popupText === 'string' && popupText.length > 80 && popupText.includes('条看'), `${(popupText || '').length} chars`);
+check('popup demo 渲染', typeof popupText === 'string' && popupText.length > 80 && popupText.includes('条目'), `${(popupText || '').length} chars`);
 
 // 5b) 安装欢迎页（标签页模式）：说明全网权限用途；测试版已预授权限 → 显示已授权
 await nav(`chrome-extension://${extId}/popup/index.html?welcome=1`, 1500);
 const welcomeText = await evalJs(`document.body ? document.body.innerText : ''`);
 check('欢迎页渲染并说明权限用途', typeof welcomeText === 'string' &&
-  welcomeText.includes('欢迎使用条看') &&
+  welcomeText.includes('欢迎使用条目') &&
   welcomeText.includes('读取和更改您在所有网站上的所有数据') &&
   welcomeText.includes('已授权') &&
   !welcomeText.includes('注册 / 登录页出现'), `${(welcomeText || '').length} chars`);
 
 // 6) 扩展重载后：已开标签里的旧 content script 应静默收摊，不再报 Extension context invalidated
 // 先确认 console 采集真的工作（否则下面的断言会空转）
-await evalJs(`console.warn('[tiaokan] capture-probe')`);
+await evalJs(`console.warn('[clause-eye] capture-probe')`);
 await sleep(200);
 check('console 事件采集有效', pageEvents.some((line) => line.includes('capture-probe')));
 
@@ -447,7 +447,7 @@ if (popupT) {
 await sleep(1500);
 await evalJs(`document.body.appendChild(document.createElement('div'))`); // 触发旧 observer → schedule/runDetect
 await sleep(1500);
-const invalidationNoise = pageEvents.filter((line) => /tiaokan|context invalidated/i.test(line));
+const invalidationNoise = pageEvents.filter((line) => /clause-eye|context invalidated/i.test(line));
 check('扩展重载后不报 Extension context invalidated', invalidationNoise.length === 0, invalidationNoise.join(' | ').slice(0, 160));
 
 const failed = checks.filter((c) => !c.ok);

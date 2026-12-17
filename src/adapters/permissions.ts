@@ -1,7 +1,7 @@
 export const ALL_HOSTS = '*://*/*';
 
-const SCRIPT_ID = 'tiaokan';
-const MAIN_SCRIPT_ID = 'tiaokan-main';
+const SCRIPT_ID = 'clause-eye';
+const MAIN_SCRIPT_ID = 'clause-eye-main';
 
 /** 是否已经拿到全部站点的可选主机权限。 */
 export async function hasHostPermission(): Promise<boolean> {
@@ -55,7 +55,7 @@ export async function injectIntoOpenTabs(): Promise<void> {
   try {
     tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     return;
   }
   await Promise.all(

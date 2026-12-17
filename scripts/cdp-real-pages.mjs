@@ -133,7 +133,7 @@ const FACTS_JS = `(() => {
   const heading = (document.title || '') + ' ' + ((document.querySelector('h1') || {}).textContent || '');
   const bodyText = (document.body && document.body.innerText) || '';
   const hasAuthWords = AUTH_WORDS.test(heading) || AUTH_WORDS.test(bodyText.slice(0, 4000));
-  const pillHost = document.querySelector('[data-tiaokan-pill]');
+  const pillHost = document.querySelector('[data-clause-eye-pill]');
   return {
     title: document.title, url: location.href,
     hasPassword, hasEmailOrPhone, hasConsent, hasAuthWords,
@@ -159,7 +159,7 @@ for (const url of urls) {
   const tier = detectTier({ ...facts });
   const authUrl = isAuthUrl(facts.url);
   const expectPill = tier === 'T0' || tier === 'T1';
-  const gotPill = Boolean(facts.pill && facts.pill.includes('条看'));
+  const gotPill = Boolean(facts.pill && facts.pill.includes('条目'));
   const ok = expectPill === gotPill;
   rows.push({ url, tier, authUrl, expectPill, gotPill, ok, facts });
   console.log(
@@ -183,7 +183,7 @@ for (const url of urls) {
       const f2 = await evalJs(FACTS_JS).catch(() => null);
       if (f2) {
         const t2 = detectTier({ ...f2 });
-        const p2 = Boolean(f2.pill && f2.pill.includes('条看'));
+        const p2 = Boolean(f2.pill && f2.pill.includes('条目'));
         const expected2 = t2 === 'T0' || t2 === 'T1';
         const ok2 = expected2 === p2;
         rows.push({ url: url + ' [click ' + clicked + ']', tier: t2, expectPill: expected2, gotPill: p2, ok: ok2, facts: f2 });
@@ -196,7 +196,7 @@ for (const url of urls) {
 
 const bad = rows.filter((r) => r.ok === false || r.status === 'LOAD_FAIL');
 console.log(`\n${rows.length - bad.length}/${rows.length} 符合预期`);
-fs.writeFileSync(path.join(os.tmpdir(), 'tiaokan-real-pages.json'), JSON.stringify(rows, null, 2));
+fs.writeFileSync(path.join(os.tmpdir(), 'clause-eye-real-pages.json'), JSON.stringify(rows, null, 2));
 
 await new Promise((resolve) => execFile('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], () => resolve()));
 page.ws.close(); browser.ws.close();

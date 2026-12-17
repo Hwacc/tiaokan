@@ -100,7 +100,7 @@ async function runAnalyze(doc: RawDoc, deps: AnalyzeLinksDeps, linkCount: number
       text: doc.text,
     };
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     return { ok: false, error: 'no-llm' };
   }
 }

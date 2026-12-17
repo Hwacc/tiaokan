@@ -106,7 +106,7 @@ describe('popup screens', () => {
 
   it('explains the all-sites permission on the welcome page and reflects grant state', () => {
     const pending = mount(welcomeHtml(DEFAULT_SETTINGS, false));
-    expect(pending.textContent).toContain('欢迎使用条看');
+    expect(pending.textContent).toContain('欢迎使用条目');
     expect(pending.textContent).toContain('读取和更改您在所有网站上的所有数据');
     expect(pending.textContent).toContain('不记录浏览历史');
     expect(pending.querySelector('[data-action="welcome-start"]')?.textContent).toContain('授权并开启');

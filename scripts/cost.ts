@@ -2,7 +2,7 @@
  * 协议 token 成本实测。不引入新依赖；用 Node 自带的类型剥离直接跑。
  *
  * 真实调用（会抓页面并请求 LLM）:
- *   TIAOKAN_API_KEY=<key> TIAOKAN_BASE_URL=https://api.deepseek.com/v1 TIAOKAN_MODEL=deepseek-chat \
+ *   CLAUSEEYE_API_KEY=<key> CLAUSEEYE_BASE_URL=https://api.deepseek.com/v1 CLAUSEEYE_MODEL=deepseek-chat \
  *     node --experimental-strip-types scripts/cost.ts <url> [url...]
  *
  * 自检（不发网络）:
@@ -53,11 +53,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  const baseUrl = process.env.TIAOKAN_BASE_URL ?? 'https://api.deepseek.com/v1';
-  const model = process.env.TIAOKAN_MODEL ?? 'deepseek-chat';
-  const apiKey = process.env.TIAOKAN_API_KEY ?? '';
+  const baseUrl = process.env.CLAUSEEYE_BASE_URL ?? 'https://api.deepseek.com/v1';
+  const model = process.env.CLAUSEEYE_MODEL ?? 'deepseek-chat';
+  const apiKey = process.env.CLAUSEEYE_API_KEY ?? '';
   if (!args.dry && apiKey === '') {
-    console.error('缺少环境变量 TIAOKAN_API_KEY。只想自检脚本时请加 --dry。');
+    console.error('缺少环境变量 CLAUSEEYE_API_KEY。只想自检脚本时请加 --dry。');
     process.exitCode = 1;
     return;
   }
@@ -253,7 +253,7 @@ function needsTsSuffix(specifier: string): boolean {
 
 function usage(): string {
   return [
-    '用法: TIAOKAN_API_KEY=<key> TIAOKAN_BASE_URL=https://api.deepseek.com/v1 TIAOKAN_MODEL=deepseek-chat node --experimental-strip-types scripts/cost.ts <url> [url...]',
+    '用法: CLAUSEEYE_API_KEY=<key> CLAUSEEYE_BASE_URL=https://api.deepseek.com/v1 CLAUSEEYE_MODEL=deepseek-chat node --experimental-strip-types scripts/cost.ts <url> [url...]',
     '自检: node --experimental-strip-types scripts/cost.ts --dry',
   ].join('\n');
 }

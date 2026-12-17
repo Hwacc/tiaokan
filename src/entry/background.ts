@@ -14,7 +14,7 @@ import type { LastPayload } from '../popup/payload';
 import { addHistory, type HistoryEntry } from '../storage/history';
 import { loadSettings, type Settings } from '../storage/settings';
 
-const MENU_ID = 'tiaokan-read';
+const MENU_ID = 'clause-eye-read';
 const BADGE_COLOR = '#24406B';
 
 interface PageAnchors {
@@ -33,7 +33,7 @@ const pendingAnalyses = new Map<string, Promise<PageAnalysisResponse>>();
 
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create(
-    { id: MENU_ID, contexts: ['page'], title: '用条看读这页' },
+    { id: MENU_ID, contexts: ['page'], title: '用条目读这页' },
     () => {
       void chrome.runtime.lastError;
     },
@@ -66,7 +66,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   void onMessage(message, sender)
     .then(sendResponse)
     .catch((error: unknown) => {
-      console.warn('[tiaokan]', error);
+      console.warn('[clause-eye]', error);
       sendResponse({ ok: false, error: 'no-llm' });
     });
   return true;
@@ -77,7 +77,7 @@ function keepScripts(): void {
     await syncContentScript();
     await injectIntoOpenTabs();
   })().catch((error: unknown) => {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
   });
 }
 
@@ -88,7 +88,7 @@ async function openWelcome(): Promise<void> {
   try {
     await chrome.tabs.create({ url: chrome.runtime.getURL('popup/index.html?welcome=1') });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
   }
 }
 
@@ -97,14 +97,14 @@ async function syncPermissionBadge(): Promise<void> {
   try {
     if (await hasHostPermission()) {
       await chrome.action.setBadgeText({ text: '' });
-      await chrome.action.setTitle({ title: '条看' });
+      await chrome.action.setTitle({ title: '条目' });
       return;
     }
     await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
     await chrome.action.setBadgeText({ text: '1' });
-    await chrome.action.setTitle({ title: '条看 · 点开完成设置' });
+    await chrome.action.setTitle({ title: '条目 · 点开完成设置' });
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
   }
 }
 
@@ -129,7 +129,7 @@ async function readThisPage(tabId: number): Promise<void> {
     });
     collected = readCollected(injected?.result);
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
   }
 
   const docUrl = collected && pickLegalLinks(collected.anchors)[0];
@@ -139,7 +139,7 @@ async function readThisPage(tabId: number): Promise<void> {
   }
 
   const outcome = await analyzePage(docUrl, { url: collected.url, title: collected.title });
-  if (!outcome.ok) console.warn('[tiaokan]', outcome.error);
+  if (!outcome.ok) console.warn('[clause-eye]', outcome.error);
 }
 
 async function onMessage(message: unknown, sender: chrome.runtime.MessageSender): Promise<unknown> {
@@ -182,7 +182,7 @@ async function setBadge(n: number, tabId: number | undefined): Promise<void> {
   await chrome.action.setBadgeText({ tabId, text: shown ? String(n) : '' });
   await chrome.action.setTitle({
     tabId,
-    title: shown ? `条看 · 这页有 ${n} 份协议 · 点开看` : '条看',
+    title: shown ? `条目 · 这页有 ${n} 份协议 · 点开看` : '条目',
   });
 }
 
@@ -191,7 +191,7 @@ async function openPopup(): Promise<{ ok: boolean }> {
     await chrome.action.openPopup();
     return { ok: true };
   } catch (error) {
-    console.warn('[tiaokan]', error);
+    console.warn('[clause-eye]', error);
     return { ok: false };
   }
 }

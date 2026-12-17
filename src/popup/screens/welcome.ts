@@ -7,15 +7,15 @@ export function welcomeHtml(settings: Settings, hostGranted: boolean): TemplateR
   <div class="w-head">
     <span class="mark">条</span>
     <div>
-      <h1>欢迎使用条看</h1>
+      <h1>欢迎使用条目</h1>
       <p>注册 / 登录前，先看清《用户协议》《隐私政策》里放弃了什么。</p>
     </div>
   </div>
 
   <section class="w-card">
     <h2>为什么需要「读取所有网站上的数据」</h2>
-    <p>条看要在你打开注册 / 登录页时自动找到页面上的协议链接；你点开解析时，再读取那份协议的正文。这需要站点访问权限。</p>
-    <p>Chrome 对这项权限只有固定措辞，弹窗会显示为「读取和更改您在所有网站上的所有数据」。条看实际只会做两件事：</p>
+    <p>条目要在你打开注册 / 登录页时自动找到页面上的协议链接；你点开解析时，再读取那份协议的正文。这需要站点访问权限。</p>
+    <p>Chrome 对这项权限只有固定措辞，弹窗会显示为「读取和更改您在所有网站上的所有数据」。条目实际只会做两件事：</p>
     <ul>
       <li>在注册 / 登录页识别协议链接；</li>
       <li>读取你选择解析的那份协议正文。</li>
@@ -26,7 +26,7 @@ export function welcomeHtml(settings: Settings, hostGranted: boolean): TemplateR
   <section class="w-card">
     <h2>1 · 站点访问权限</h2>
     ${hostGranted
-      ? html`<p class="status ok">✓ 已授权。打开注册 / 登录页时，右下角会出现条看提醒。</p>`
+      ? html`<p class="status ok">✓ 已授权。打开注册 / 登录页时，右下角会出现条目提醒。</p>`
       : html`<p>点击下方按钮后，Chrome 会弹出权限提示，请选择「允许」。</p>`}
   </section>
 

@@ -50,8 +50,8 @@ try {
 
 console.log('[dev] 首次构建完成，开始监听文件改动（Ctrl+C 退出）…');
 
-// TIAOKAN_WATCH=1 让背景构建不再 clean dist（否则并行的 watcher 会互相删产物）
-const watchEnv = { ...process.env, TIAOKAN_WATCH: '1' };
+// CLAUSEEYE_WATCH=1 让背景构建不再 clean dist（否则并行的 watcher 会互相删产物）
+const watchEnv = { ...process.env, CLAUSEEYE_WATCH: '1' };
 for (const target of targets) {
   const child = spawn(process.execPath, [viteBin, ...target.args, '--watch'], {
     cwd: repo,

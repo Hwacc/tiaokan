@@ -77,7 +77,7 @@ describe('agreement collection', () => {
   it('shares the existing window.open fallback between concurrent scans', async () => {
     document.body.innerHTML = '<div><input type="password"><span>用户协议</span></div>';
     const clicked = vi.fn(() => {
-      document.documentElement.dataset.tiaokanOpened = 'https://example.test/terms';
+      document.documentElement.dataset.clauseEyeOpened = 'https://example.test/terms';
     });
     document.querySelector('span')?.addEventListener('click', clicked);
     const collect = createAgreementCollector(document, () => true);

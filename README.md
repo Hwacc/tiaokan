@@ -1,4 +1,4 @@
-# 条看
+# 条目 · ClauseEye
 
 > 注册/登录时，把《用户协议》《隐私政策》里没人看的小字，读成「一句话结论 + 3–5 条红黄绿灯要点」。
 > 每条要点都能点回原文引文。
@@ -25,9 +25,9 @@ npm run build
    - 授权前工具栏图标会一直挂角标「1」，授权后自动清除
    - 关掉欢迎页也没关系：点工具栏的「**条**」图标 → 「授权并开始解析」，或进 **设置** → 站点访问「去授权」
 2. 在 **设置** 里点 **测试连接**，看到「✓ 连接正常」即通（欢迎页不阻塞这一步）
-3. 打开任意注册/登录页 → 右下角会出现 pill「条看 · N 份协议」
+3. 打开任意注册/登录页 → 右下角会出现 pill「条目 · N 份协议」
 4. 打开协议正文页（如 `/privacy`）→ 只在工具栏图标上亮角标数字
-5. 任意页面：右键 →「**用条看读这页**」
+5. 任意页面：右键 →「**用条目读这页**」
 
 面板按协议分别出报告：默认只解析第一份，可用「切换协议」选择其他协议。未读的协议按需解析，已读的协议使用各自的本地缓存。关掉面板再打开并选中同一份协议时，如果后台仍在解析，会等待原请求，不会重复调用模型。
 
@@ -40,7 +40,7 @@ npm run build
 | `storage` | 保存设置（baseUrl/model/apiKey）、关注点、本地档案、手动关闭 pill 的站点 |
 | `scripting` | 在你授权后注入 content script；右键手动读页时取页面链接 |
 | `activeTab` | 你点工具栏图标时，才能读当前标签 |
-| `contextMenus` | 右键菜单「用条看读这页」 |
+| `contextMenus` | 右键菜单「用条目读这页」 |
 | `optional_host_permissions: *://*/*` | **安装时不申请**。安装完自动打开欢迎页引导授权（或之后在面板「授权并开始解析」/ 设置页「去授权」里请求）；拒绝了就退回手动粘贴文本 |
 
 ## 怎么保证不瞎编
@@ -70,7 +70,7 @@ npm run build
 | `npm run build` | 本地产物：**不压缩 + 带 sourcemap**（`dist/*.js` 可读、报错能对回 `src/*.ts`），产出 `dist/manifest.json`、`background.js`、`content.js`、`content-main.js`（IIFE）、`popup/index.html` |
 | `npm run build:prod` | 发版用：压缩、不带 sourcemap（目前还没发过，仅备用） |
 | `node --experimental-strip-types scripts/cost.ts --dry` | 成本脚本自检（不发网络） |
-| `TIAOKAN_API_KEY=sk-xxx node --experimental-strip-types scripts/cost.ts <url> [url...]` | 真跑一份协议统计 token 与估算成本（`TIAOKAN_BASE_URL` / `TIAOKAN_MODEL` 可覆盖） |
+| `CLAUSEEYE_API_KEY=sk-xxx node --experimental-strip-types scripts/cost.ts <url> [url...]` | 真跑一份协议统计 token 与估算成本（`CLAUSEEYE_BASE_URL` / `CLAUSEEYE_MODEL` 可覆盖） |
 
 popup 预览：加载后打开 `popup/index.html?demo=1` 可用内置 mock 结果看 8 个屏（不花真钱）。
 
@@ -112,6 +112,6 @@ public/      manifest.json / icons
 - [ ] 点开 pill → 30 秒内出结果，present ≥ 3 条且带引文
 - [ ] 点任一条要点 → 看到引文 + 原文上下文，与源页一致
 - [ ] `zhihu.com/term/privacy` → 只出工具栏角标，不出 pill
-- [ ] 任意页右键「用条看读这页」→ 能出结果
+- [ ] 任意页右键「用条目读这页」→ 能出结果
 - [ ] 点 pill 的 × → 该站不再出现
 - [ ] 断网 / 坏 key → 有明确报错，且可粘贴文本兜底

@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: resolve(root, 'dist'),
       // watch 模式（npm run dev）下别清 dist，否则会删掉并行 watcher 的 content/popup 产物
-      emptyOutDir: process.env.TIAOKAN_WATCH !== '1',
+      emptyOutDir: process.env.CLAUSEEYE_WATCH !== '1',
       modulePreload: false,
       minify: prod,
       sourcemap: !prod,

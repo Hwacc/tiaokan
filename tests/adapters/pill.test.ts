@@ -8,7 +8,7 @@ describe('pillHtml', () => {
     const shadow = document.createElement('div').attachShadow({ mode: 'open' });
     render(pillHtml(3), shadow);
     const close = shadow.querySelector('.close');
-    expect(shadow.querySelector('.name')?.textContent).toBe('条看');
+    expect(shadow.querySelector('.name')?.textContent).toBe('条目');
     expect(shadow.querySelector('[data-count]')?.textContent).toBe('· 3 份协议');
     expect(close?.textContent).toBe('×');
     render(pillHtml(2), shadow);

@@ -23,7 +23,7 @@ const CONSENT =
   /(同意|已阅读|已同意).{0,20}(协议|条款|隐私|规则|声明|政策)|(agree|accept).{0,24}(terms|privacy|policy|agreement)|i\s+(have\s+)?read/i;
 const AUTH_WORDS =
   /登录|登陆|注册|创建账号|立即注册|sign\s*in|log\s*in|sign\s*up|signup|register|create\s+account|join\s+(now|us)/i;
-const MARK = '__tiaokanContentV1';
+const MARK = '__clauseEyeContentV1';
 type CollectResponse = Awaited<ReturnType<typeof resolveLinks>> & {
   ok: true;
   title: string;
@@ -177,7 +177,7 @@ function reportError(error: unknown): void {
     teardown();
     return;
   }
-  console.warn('[tiaokan]', error);
+  console.warn('[clause-eye]', error);
 }
 
 function post(message: object): void {
@@ -263,7 +263,7 @@ function onDismiss(host: string): void {
 }
 
 function placeHost(host: HTMLElement): void {
-  host.setAttribute('data-tiaokan-pill', '');
+  host.setAttribute('data-clause-eye-pill', '');
   host.style.setProperty('all', 'initial', 'important');
   host.style.setProperty('position', 'fixed', 'important');
   host.style.setProperty('right', '16px', 'important');
@@ -276,7 +276,7 @@ function placeHost(host: HTMLElement): void {
 
 function mountPill(host: string, count: number): void {
   removePill();
-  document.querySelectorAll('[data-tiaokan-pill]').forEach((node) => node.remove());
+  document.querySelectorAll('[data-clause-eye-pill]').forEach((node) => node.remove());
 
   const root = document.createElement('div');
   placeHost(root);

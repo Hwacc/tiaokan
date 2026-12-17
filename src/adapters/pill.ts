@@ -4,7 +4,7 @@ import { html, type TemplateResult } from 'lit-html';
 export function pillHtml(count: number): TemplateResult {
   return html`<div class="pill" role="button" tabindex="0">
   <span class="mark" aria-hidden="true">条</span>
-  <span class="name">条看</span>
+  <span class="name">条目</span>
   <span class="meta" data-count>· ${count} 份协议</span>
   <button class="close" type="button" aria-label="关闭">×</button>
 </div>`;

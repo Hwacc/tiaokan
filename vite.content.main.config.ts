@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => {
       cssCodeSplit: false,
       lib: {
         entry: resolve(root, 'src/entry/content-main.ts'),
-        name: 'TiaokanMain',
+        name: 'ClauseEyeMain',
         formats: ['iife'],
         fileName: () => 'content-main.js',
       },
