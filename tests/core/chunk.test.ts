@@ -60,6 +60,23 @@ describe('chunk', () => {
       expect(batches[2].heading).toBeUndefined();
     });
 
+    it('packs more clauses per batch under a larger budget without gaps, leaving the default untouched', () => {
+      const text = Array.from({ length: 12 }, (_, i) => `第${'一二三四五六七八九十'[i] ?? '十'}条 ${'款'.repeat(1400)}。\n`).join('');
+      const byDefault = batchChunks(text);
+      const larger = batchChunks(text, 16000);
+      expect(byDefault).toHaveLength(12);
+      expect(batchChunks(text, 4600)).toEqual(byDefault);
+      expect(larger.length).toBeLessThan(byDefault.length);
+      expect(larger.length).toBeGreaterThan(1);
+      let cursor = 0;
+      for (const batch of larger) {
+        expect(batch.start).toBe(cursor);
+        expect(batch.text).toBe(text.slice(batch.start, batch.end));
+        cursor = batch.end;
+      }
+      expect(cursor).toBe(text.length);
+    });
+
     it('packs numbered clauses but retains overlap for an oversized clause without mixing distant passages', () => {
       const prefix = '第一条 短条款。\n第二条 又一短条款。\n第三条 ';
       const text = prefix + '多数内容说明条款的适用范围。'.repeat(250);

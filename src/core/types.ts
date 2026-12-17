@@ -20,7 +20,7 @@ export interface Result {
   schemaVersion: 1;
   docHash: string;              // sha256(normalizedText)
   taxonomyVersion: 'v1';
-  promptVersion: 'v1' | 'v2' | 'v3' | 'v4' | 'v5';
+  promptVersion: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7';
   model: string;
   headline: string;             // 一句话结论（≤ 24 字）
   findings: Finding[];          // 恰好 10 条，顺序 = 摘要层排序

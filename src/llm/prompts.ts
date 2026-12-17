@@ -1,6 +1,6 @@
 import { CLASS_ORDER, TAXONOMY } from '../core/taxonomy';
 
-export const PROMPT_VERSION = 'v5';
+export const PROMPT_VERSION = 'v7';
 
 const classLines = CLASS_ORDER.map((key) => {
   const { zh, hint } = TAXONOMY[key];
@@ -17,7 +17,8 @@ ${classLines}
 - not_mentioned 时不要 quote。
 - explain ≤ 40 字。
 - 片段可能含多条条款，须检查全部内容，结合相邻条文中的限制与例外。
-- 只报告片段内有引文支持的条款；没有发现时返回 {"findings":[]}。`;
+- 只报告片段内有引文支持的条款；没有发现时返回 {"findings":[]}。
+- 某项行为仅限法定情形或需你另行单独同意的，不按 present 报告；仅因接受协议/隐私政策、继续使用而默认允许的，按 present 报告。`;
 
 export function buildUserPrompt(chunkText: string, heading?: string): string {
   const context = heading ? `片段开头的上文（仅用于理解所属条款，不作引文）：\n${heading}\n` : '';

@@ -20,6 +20,7 @@ export interface AnalyzeDeps {
   focus?: ClauseClass[];
   docId?: string;
   model?: string;
+  batchBudget?: number;
   onProgress?: (progress: AnalysisProgress) => void;
 }
 
@@ -36,7 +37,7 @@ export async function analyze(doc: RawDoc, deps: AnalyzeDeps): Promise<Result> {
   const normalized = normalizeText(doc.text);
   if (!normalized) throw new Error('empty agreement');
   const docHash = await sha256Hex(normalized);
-  const chunks = batchChunks(normalized);
+  const chunks = batchChunks(normalized, deps.batchBudget);
   const docId = deps.docId ?? docHash.slice(0, 12);
   const coverage = { total: chunks.length, completed: 0, failed: 0 };
   const found: Finding[] = [];

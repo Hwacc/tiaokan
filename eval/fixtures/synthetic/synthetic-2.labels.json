@@ -1,0 +1,67 @@
+{
+  "id": "synthetic-2",
+  "site": "synthetic",
+  "source": "手写合成样本：拾光社区平台服务协议与隐私条款（第X条分条、明确 denied、窄化例外）",
+  "forms": ["编号密集", "长条款", "跨章节例外"],
+  "reviewed": false,
+  "labels": {
+    "data_sharing": {
+      "verdict": "present",
+      "evidence": ["与广告联盟、广告主及营销服务商共享设备标识、兴趣标签及行为数据"],
+      "note": "第六条向广告联盟共享设备标识与行为数据,无后文限制。"
+    },
+    "ai_training": {
+      "verdict": "present",
+      "evidence": ["您发布的内容、评论、私信摘要及互动数据将用于训练和优化拾光自研及合作方的人工智能大模型"],
+      "note": "规则4:第五条第2款,明说训练人工智能大模型。"
+    },
+    "content_license": {
+      "verdict": "denied",
+      "evidence": ["拾光不会将您的内容转授权给第三方用于商业用途"],
+      "note": "规则3:第十条仅取得有限非独家许可,承诺不转授权商业使用,例外仅限“另行取得您的书面同意”,判 denied。"
+    },
+    "unilateral_change": {
+      "verdict": "present",
+      "exception": true,
+      "evidence": [
+        "拾光有权随时修改本协议及相关规则",
+        "拾光承诺不会在未经您明确同意的情况下削减您依本协议享有的权利"
+      ],
+      "note": "规则6:第一条随时修改、公布即生效、继续使用即视为接受;第十六条仅承诺不削减权利(及重大变更提前30日通知),判 present。"
+    },
+    "auto_renewal": {
+      "verdict": "denied",
+      "evidence": ["不设置自动续费,也不会在您不知情的情况下发起自动扣款"],
+      "note": "第十一条明确无自动续费。"
+    },
+    "account_termination": {
+      "verdict": "present",
+      "evidence": [
+        "且不予退还账号内的虚拟币和充值余额",
+        "拾光有权拒绝您的注销申请"
+      ],
+      "note": "规则1:第九条平台可封禁并不退还虚拟币和余额,永久封禁后可拒绝注销申请。"
+    },
+    "retention_unclear": {
+      "verdict": "not_mentioned",
+      "note": "规则2:第八条给出账号存续期间保存、注销后30日删除、日志180天,主要数据均有具体期限/标准(原 denied)。"
+    },
+    "cross_border": {
+      "verdict": "present",
+      "evidence": ["拾光可能将您的个人信息传输至位于新加坡、美国及欧盟的服务器"],
+      "note": "第七条,“使用即视为同意”出境(规则3:默认同意)。"
+    },
+    "dispute_arbitration": {
+      "verdict": "present",
+      "evidence": [
+        "应当提交上海国际经济贸易仲裁委员会",
+        "您同意放弃以集体诉讼、代表人诉讼或联合诉讼的方式向拾光主张权利"
+      ]
+    },
+    "overbroad_permissions": {
+      "verdict": "present",
+      "evidence": ["拾光可能申请读取您的通讯录、相册、麦克风、摄像头、精确位置、剪贴板内容以及已安装应用列表等权限"],
+      "note": "规则5:第四条第4款申请通讯录、相册、剪贴板、应用列表等与发帖/扫码/语音/同城推荐功能不匹配,且开启后可后台持续使用。"
+    }
+  }
+}

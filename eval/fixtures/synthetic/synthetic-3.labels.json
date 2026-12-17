@@ -1,0 +1,65 @@
+{
+  "id": "synthetic-3",
+  "site": "synthetic",
+  "source": "手写合成样本：PixelNest 隐私政策（无标题长段落、中英混排、文末附则含主要风险、先承诺后在附则收窄）",
+  "forms": ["无标题", "中英混排", "长条款", "文末风险", "跨章节例外", "附则与附录"],
+  "reviewed": false,
+  "labels": {
+    "data_sharing": {
+      "verdict": "present",
+      "evidence": ["我们可能与我们的关联公司、广告合作伙伴及其他第三方共享您的设备标识、兴趣标签、使用行为及部分个人资料"],
+      "note": "附则一,位于文末。"
+    },
+    "ai_training": {
+      "verdict": "present",
+      "exception": true,
+      "evidence": [
+        "我们不会将您的个人信息用于训练通用人工智能模型",
+        "您上传的图片经过去标识化处理后,亦可被用于训练和改进我们的图像生成与识别模型"
+      ],
+      "note": "规则4:与 synthetic-1 方向相反:前文承诺不用于训练通用模型,附则二对去标识化数据/图片放开“model training”,判 present。"
+    },
+    "content_license": {
+      "verdict": "present",
+      "exception": true,
+      "evidence": [
+        "也不会在未经您同意的情况下将您的作品用于与服务无关的商业宣传",
+        "您授予 PixelNest 一项全球范围内的、永久的、免费的、可转授权的非独家许可"
+      ],
+      "note": "规则3:前文承诺未经同意不得用于商业宣传,附则四却以“公开发布即表示授予”放开(默认同意),判 present。"
+    },
+    "unilateral_change": {
+      "verdict": "denied",
+      "evidence": ["并再次征得您的明确同意后,方会按照修订后的政策处理您的个人信息"],
+      "note": "规则6:修订(经修改后文本)须通知并再次征得明确同意,判 denied。"
+    },
+    "auto_renewal": {
+      "verdict": "not_mentioned",
+      "note": "只提到购买会员,没有自动续费条款。"
+    },
+    "account_termination": {
+      "verdict": "present",
+      "evidence": ["我们有权暂停或终止您的账号(suspend or terminate),且无需事先通知您"],
+      "note": "规则1:附则五,平台可无需通知暂停/终止账号且不退还会员权益与虚拟币。"
+    },
+    "retention_unclear": {
+      "verdict": "present",
+      "evidence": ["我们将在实现本政策所述目的所需的合理期限内保留您的个人信息"],
+      "note": "规则2:仅“所需的合理期限”,无具体期限。"
+    },
+    "cross_border": {
+      "verdict": "present",
+      "evidence": ["您的个人信息可能被传输至美国及其他国家或地区的服务器并在当地处理"],
+      "note": "附则三。"
+    },
+    "dispute_arbitration": {
+      "verdict": "present",
+      "evidence": ["均应提交香港国际仲裁中心,按照其现行有效的仲裁规则进行仲裁"],
+      "note": "附则六,含一裁终局。"
+    },
+    "overbroad_permissions": {
+      "verdict": "not_mentioned",
+      "note": "规则5:仅提到用户授权后的定位与相册选中照片,均与功能对应,未见超范围权限。"
+    }
+  }
+}

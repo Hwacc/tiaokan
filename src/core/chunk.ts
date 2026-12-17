@@ -93,12 +93,12 @@ interface BatchUnit {
   continuation: boolean;
 }
 
-function batchUnits(text: string): BatchUnit[] {
+function batchUnits(text: string, budget: number): BatchUnit[] {
   const units: BatchUnit[] = [];
   function visit(section: Section, ancestors: string[]): void {
     const { start, end, headingEnd, title, children } = section;
     if (start === end) return;
-    if (estimateTokens(text.slice(start, end)) <= BATCH_BODY_BUDGET) {
+    if (estimateTokens(text.slice(start, end)) <= budget) {
       units.push({ start, end, context: ancestors, continuation: false });
       return;
     }
@@ -121,11 +121,11 @@ function batchUnits(text: string): BatchUnit[] {
   return units;
 }
 
-export function batchChunks(text: string): Batch[] {
+export function batchChunks(text: string, budget = BATCH_BODY_BUDGET): Batch[] {
   const batches: Batch[] = [];
-  for (const piece of batchUnits(text)) {
+  for (const piece of batchUnits(text, budget)) {
     const previous = batches.at(-1);
-    if (previous && estimateTokens(text.slice(previous.start, piece.end)) <= BATCH_BODY_BUDGET) {
+    if (previous && estimateTokens(text.slice(previous.start, piece.end)) <= budget) {
       previous.end = piece.end;
       previous.text = text.slice(previous.start, piece.end);
       continue;

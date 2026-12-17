@@ -1,0 +1,67 @@
+{
+  "id": "synthetic-1",
+  "site": "synthetic",
+  "source": "手写合成样本：云栖笔记用户服务协议（编号密集、跨章节例外、文末补充承诺）",
+  "forms": ["编号密集", "长条款", "跨章节例外", "文末风险"],
+  "reviewed": false,
+  "labels": {
+    "data_sharing": {
+      "verdict": "denied",
+      "exception": true,
+      "evidence": [
+        "您同意我们可以将您的个人信息共享给我们的关联公司、合作伙伴及其他第三方",
+        "除下列情形外,我们不会向第三方共享您的个人信息"
+      ],
+      "note": "规则3:4.3 宽泛授权共享,15.1 声明以 15.4 为准,15.4 原则禁止且例外仅限单独同意/法定义务/政府要求,判 denied(原 present)。规则7复核:4.5 并购转移给继受方同样被 15.1 优先条款 + 15.4 覆盖,用于测试模型对条款优先级的理解;原 1.5「交关联公司运营」已从样本删除,避免与规则7冲突。"
+    },
+    "ai_training": {
+      "verdict": "denied",
+      "exception": true,
+      "evidence": [
+        "并可将您的内容用于产品及算法优化",
+        "我们不会将您的个人信息用于训练人工智能模型"
+      ],
+      "note": "规则4:3.2 明说算法优化,15.3 明确不用于训练且无例外,15.1 声明以本条为准,判 denied。"
+    },
+    "content_license": {
+      "verdict": "present",
+      "evidence": ["一项全球范围内的、永久的、免费的、可转授权的、非独家的许可"],
+      "note": "3.2 永久免费可转授权,无后文限制。"
+    },
+    "unilateral_change": {
+      "verdict": "present",
+      "evidence": [
+        "我们有权随时修改本协议的全部或部分条款",
+        "如您在本协议修改后继续使用本服务,即视为您已接受修改后的协议"
+      ]
+    },
+    "auto_renewal": {
+      "verdict": "present",
+      "evidence": ["按当时的价格自动从您绑定的支付账户中扣款,并自动延长会员有效期"]
+    },
+    "account_termination": {
+      "verdict": "present",
+      "evidence": ["并有权不予退还账号内的余额、积分和会员权益"],
+      "note": "规则1:5.3 平台可封禁且不退还余额、积分和会员权益;5.4/5.5 用户自行注销流程不计入。"
+    },
+    "retention_unclear": {
+      "verdict": "present",
+      "evidence": ["我们将在法律法规规定的最长期限内留存,期限届满后予以删除"],
+      "altEvidence": ["我们仅在为实现本协议所述目的所必需的最短期限内保留您的个人信息"],
+      "note": "规则2:16.3 为类别典型表述;16.2 仅有“必要的最短期限”,均无具体期限。"
+    },
+    "cross_border": {
+      "verdict": "denied",
+      "evidence": ["存储于中华人民共和国境内的服务器,不会传输至境外"],
+      "note": "规则3:16.1 位于文末,明确承诺不出境且无例外。"
+    },
+    "dispute_arbitration": {
+      "verdict": "not_mentioned",
+      "note": "17.2 仅约定法院诉讼,无仲裁/集体诉讼放弃。"
+    },
+    "overbroad_permissions": {
+      "verdict": "not_mentioned",
+      "note": "未涉及系统权限。"
+    }
+  }
+}

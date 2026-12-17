@@ -73,7 +73,7 @@ describe('analyze', () => {
     expect(result).toMatchObject({
       schemaVersion: 1,
       taxonomyVersion: 'v1',
-      promptVersion: 'v5',
+      promptVersion: 'v7',
       model: 'stub-model',
       headline: '扫描不完整',
       coverage: { total: 2, completed: 1, failed: 1 },
